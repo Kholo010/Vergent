@@ -1,0 +1,42 @@
+"""Application settings, loaded from environment variables and `.env`."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class MissingSettingError(RuntimeError):
+    """Raised when a setting needed for the current operation is not configured."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "postgresql://vergent:vergent@localhost:5432/vergent"
+
+    openai_api_key: SecretStr | None = None
+    pinecone_api_key: SecretStr | None = None
+    pinecone_index: str = "vergent"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+
+    embed_model: str = "text-embedding-3-small"
+    embed_dim: int = 1536
+    chunk_size: int = 512
+    chunk_overlap: int = 64
+
+    def require(self, field: Literal["openai_api_key", "pinecone_api_key"]) -> str:
+        """Return a secret's value, or raise a clear error if it is not set."""
+        value = getattr(self, field)
+        if value is None or not value.get_secret_value():
+            raise MissingSettingError(
+                f"{field.upper()} is not set. Add it to .env (see .env.example)."
+            )
+        return value.get_secret_value()
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

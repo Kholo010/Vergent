@@ -1,0 +1,44 @@
+[project]
+name = "vergent"
+version = "0.1.0"
+description = "AI-powered therapeutic intelligence platform for therapists working with neurodivergent learners."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "faker>=40.83.0",
+    "llama-index-core>=0.14.26",
+    "llama-index-embeddings-openai>=0.8.0",
+    "pinecone>=11.0.0",
+    "psycopg[binary,pool]>=3.3.10",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.11"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "vergent"
+module-root = ""
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["db: requires a running PostgreSQL (skipped if unreachable)"]
