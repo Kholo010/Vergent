@@ -5,7 +5,7 @@ import logging
 import sys
 
 from vergent.config import MissingSettingError
-from vergent.ingestion.pipeline import index_pinecone, index_postgres
+from vergent.ingestion.pipeline import describe_indexing_error, index_pinecone, index_postgres
 
 
 def main() -> None:
@@ -29,6 +29,14 @@ def main() -> None:
         upserted = index_pinecone(rebuild=args.rebuild)
     except MissingSettingError as exc:
         sys.exit(f"Pinecone: not indexed. {exc} Or run with --skip-pinecone.")
+    except Exception as exc:
+        message = describe_indexing_error(exc)
+        if message is None:
+            raise  # unexpected: keep the full traceback
+        sys.exit(
+            f"Pinecone: indexing stopped. {message}\n"
+            "Postgres chunks are up to date; rerun this script to finish (upserts are idempotent)."
+        )
     print(f"Pinecone: {upserted} vectors upserted.")
 
 

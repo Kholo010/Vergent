@@ -106,3 +106,44 @@ def test_index_pinecone_requires_keys(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(MissingSettingError, match="OPENAI_API_KEY"):
         pipeline.index_pinecone(settings=SETTINGS)
+
+
+def _openai_error(cls: type, status: int, code: str | None = None) -> Exception:
+    import httpx
+
+    request = httpx.Request("POST", "https://api.openai.com/v1/embeddings")
+    response = httpx.Response(status, request=request)
+    return cls("error", response=response, body={"code": code, "message": "error"})
+
+
+def test_describe_indexing_error() -> None:
+    import openai
+    from pinecone import PineconeError
+
+    quota = _openai_error(openai.RateLimitError, 429, "insufficient_quota")
+    assert "no credits" in (pipeline.describe_indexing_error(quota) or "")
+    rate = _openai_error(openai.RateLimitError, 429, "rate_limit_exceeded")
+    assert "rate limit" in (pipeline.describe_indexing_error(rate) or "")
+    auth = _openai_error(openai.AuthenticationError, 401)
+    assert "OPENAI_API_KEY" in (pipeline.describe_indexing_error(auth) or "")
+    assert pipeline.describe_indexing_error(PineconeError("index busy\ndetails")) == (
+        "Pinecone error: index busy"
+    )
+    assert pipeline.describe_indexing_error(ValueError("bug")) is None
+
+
+def test_embedder_uses_configured_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class StopHere(Exception):
+        pass
+
+    def fake_embedding(**kwargs: Any) -> None:
+        captured.update(kwargs)
+        raise StopHere
+
+    monkeypatch.setattr("llama_index.embeddings.openai.OpenAIEmbedding", fake_embedding)
+    settings = Settings(_env_file=None, openai_api_key="sk-test", embed_max_retries=1)
+    with pytest.raises(StopHere):
+        pipeline.index_pinecone(settings=settings)
+    assert captured["max_retries"] == 1
