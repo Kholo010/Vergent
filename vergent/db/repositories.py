@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import LiteralString, cast
+from typing import Any, LiteralString, cast
 
 from psycopg import sql
 
@@ -151,3 +151,57 @@ def iter_stored_text() -> Iterator[tuple[str, str]]:
         for location, query in queries.items():
             for row in conn.execute(query):
                 yield f"{location}[{row['k']}]", row["t"]
+
+
+# --- Retrieval -------------------------------------------------------------------------------
+
+CHUNK_COLUMNS = sql.SQL(
+    "chunk_id, record_id, learner_id, chunk_index, text, record_type, record_date, "
+    "diagnoses, medications, household_type"
+)
+
+
+def keyword_search(
+    query: str, where: sql.Composable, params: dict[str, Any], limit: int
+) -> list[str]:
+    """Full-text search over chunks; returns chunk ids, best first.
+
+    Query terms are OR-ed (stemmed lexemes from ``plainto_tsquery``), so long natural-language
+    queries such as a learner profile still match; ``ts_rank_cd`` rewards chunks that cover
+    more of the terms. ``where`` is a filter expression from ``SearchFilters.to_sql()``.
+    """
+    if not query.strip():
+        return []
+    stmt = sql.SQL(
+        """WITH q AS (
+               SELECT replace(plainto_tsquery('english', %(q_text)s)::text, '&', '|')::tsquery
+                      AS tsq
+           )
+           SELECT c.chunk_id
+             FROM chunks c, q
+            WHERE c.tsv @@ q.tsq AND ({where})
+            ORDER BY ts_rank_cd(c.tsv, q.tsq) DESC, c.chunk_id
+            LIMIT %(q_limit)s"""
+    ).format(where=where)
+    with get_conn() as conn:
+        rows = conn.execute(stmt, {**params, "q_text": query, "q_limit": limit}).fetchall()
+    return [row["chunk_id"] for row in rows]
+
+
+def fetch_chunks_by_ids(chunk_ids: list[str]) -> dict[str, ChunkRow]:
+    """Chunks keyed by id. Ids missing from Postgres are simply absent from the result."""
+    if not chunk_ids:
+        return {}
+    stmt = sql.SQL("SELECT {cols} FROM chunks WHERE chunk_id = ANY(%(ids)s)").format(
+        cols=CHUNK_COLUMNS
+    )
+    with get_conn() as conn:
+        rows = conn.execute(stmt, {"ids": chunk_ids}).fetchall()
+    return {row["chunk_id"]: ChunkRow.model_validate(row) for row in rows}
+
+
+def filter_chunk_ids(where: sql.Composable, params: dict[str, Any]) -> set[str]:
+    """All chunk ids passing a filter expression (used to verify filter parity in tests)."""
+    stmt = sql.SQL("SELECT chunk_id FROM chunks WHERE {where}").format(where=where)
+    with get_conn() as conn:
+        return {row["chunk_id"] for row in conn.execute(stmt, params)}

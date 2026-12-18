@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     chunk_size: int = 512
     chunk_overlap: int = 64
 
+    # Hybrid retrieval (docs/architecture.md §4-5)
+    retrieval_top_k: int = 20  # candidates per source (semantic, keyword)
+    retrieval_top_n: int = 12  # fused chunks returned
+    rrf_k: int = 60
+    learner_top_chunks: int = 3  # learner_score = sum of a learner's top-N chunk scores
+
     def require(self, field: Literal["openai_api_key", "pinecone_api_key"]) -> str:
         """Return a secret's value, or raise a clear error if it is not set."""
         value = getattr(self, field)
