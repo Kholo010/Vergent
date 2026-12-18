@@ -5,6 +5,7 @@ description = "AI-powered therapeutic intelligence platform for therapists worki
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "altair>=6.4.0",
     "faker>=40.83.0",
     "llama-index-core>=0.14.26",
     "llama-index-embeddings-openai>=0.8.0",
@@ -14,10 +15,11 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "streamlit>=1.68.0",
 ]
 
 [build-system]
-requires = ["uv_build>=0.8,<0.11"]
+requires = ["uv_build>=0.8,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -38,8 +40,12 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["vergent", "components"]
+
 [tool.ty.environment]
 python-version = "3.12"
+extra-paths = ["app"]  # Streamlit pages import app/components.py
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -244,7 +244,11 @@ Raw (unredacted) text is never stored in the MVP. Seed data is redacted on load,
 
 ```
 app/                         Streamlit pages: input widgets, rendering, no business logic
-  Home.py · pages/1_Learner_Matching.py · 2_Session_Planner.py · 3_Progress_Analysis.py
+  Home.py                    landing page, page links, system status (DB counts, key status)
+  pages/1_Learner_Matching.py · 2_Session_Planner.py · 3_Progress_Analysis.py
+  components.py              shared UI: learner picker, error handling, cited items + source
+                             badges, effects table, Altair progress chart, disclaimer footer
+.streamlit/config.toml       light theme, headless server, no usage stats
 vergent/
   config.py                  pydantic-settings: API keys, model names, top_k, RRF k, token budget
   models.py                  Pydantic domain models, used at every boundary
@@ -268,10 +272,11 @@ vergent/
   generation/llm.py          OpenAI call via LlamaIndex, Pydantic parsing, degradation
   services/matching.py       use case orchestration (one function each)
   services/planning.py
-  services/progress.py       + pandas trend / effectiveness stats
+  services/progress.py       + pandas trend / effectiveness stats; returns raw measures for the chart
 scripts/  init_db.py · seed.py · build_index.py · search.py (hybrid search CLI)
 tests/    unit: models, generator, redact, pipeline, filters, fusion, aggregation, context, citation
-          validation (mocked OpenAI/Pinecone); integration: test_db (skipped if PostgreSQL is down)
+          validation (mocked OpenAI/Pinecone); integration: test_db, retrieval, services (skipped if
+          PostgreSQL is down); UI smoke: test_app (Streamlit AppTest drives every page with a fake LLM)
 ```
 
 Dependency direction: `app → services → (retrieval, generation, db)`; `retrieval → db`. No module imports from `app`, and services do not import each other.
@@ -296,6 +301,9 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 | 14 | Profiles and statistics are citable blocks (`P`, `M`) | Every claim can be grounded, not only claims from notes, so validation can stay strict | Larger context; fixed blocks are never trimmed |
 | 15 | Matching: computed Overlap block + one LLM call per match | Removes a real hallucination (the model comparing profiles) and guarantees every match is explained | N small calls instead of one |
 | 16 | Effectiveness verdicts from fixed thresholds (±5 points, ≥1 baseline and ≥2 during measures) | Deterministic and explainable | Arbitrary cut-offs; descriptive only |
+| 17 | UI shows citations as badges, one "Sources" expander per section, and flags unsupported items | Grounding is visible without burying the answer under source text | Therapist must expand to verify; no per-claim side-by-side view yet (🗺️ full explainability panel) |
+| 18 | Progress chart: one y-axis (0–100), fixed domain colours, direct end labels, intervention rules, table view | Readable and accessible; colour is never the only identity cue | Light theme only; dark mode is 🗺️ |
+| 19 | End-to-end smoke tests with Streamlit `AppTest` and a fake LLM | Every page is exercised in CI without API keys or cost | Does not test the real model's output quality |
 
 ## 10. Privacy Safeguards
 - **Synthetic data only.** No real learner data exists in the repository or the database.
@@ -315,6 +323,7 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 - **Descriptive effectiveness only.** Before/during deltas do not control for confounders and are not causal evidence. The system prompt forbids causal wording, but the model does not always comply, so the therapist must read narratives critically.
 - **Citations prove a source exists, not that the claim is right.** Matching's main risk is reduced by the Overlap block; other narratives can still misread their sources. Automated faithfulness evaluation is 🗺️ Planned.
 - **Synchronous, single-user.** Ingestion runs as a script; the app makes blocking API calls.
+- **Light theme only.** The chart palette is validated for the light surface; dark mode is 🗺️.
 - **English only.** FTS uses the `english` configuration, and prompts are English.
 - **Two-store consistency** depends on running `build_index.py` after data changes.
 
@@ -322,7 +331,7 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 
 | Day | Deliverable |
 |---|---|
-| 1 | Schema, config, synthetic data generator, redaction, ingestion to Postgres + Pinecone |
-| 2 | `SearchFilters`, semantic + keyword search, RRF, learner aggregation, unit tests |
-| 3 | Context builder, prompts, structured generation + citation validation, three services |
-| 4 | Streamlit pages, citation UI, README/architecture polish, end-to-end smoke test |
+| 1 | ✅ Schema, config, synthetic data generator, redaction, ingestion to Postgres + Pinecone |
+| 2 | ✅ `SearchFilters`, semantic + keyword search, RRF, learner aggregation, unit tests |
+| 3 | ✅ Context builder, prompts, structured generation + citation validation, three services |
+| 4 | ✅ Streamlit pages, citation UI, README/architecture polish, end-to-end smoke test |
