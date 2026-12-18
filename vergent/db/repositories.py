@@ -1,13 +1,24 @@
 """SQL data access. Rows are written from ``model_dump()`` and read back via ``model_validate``."""
 
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any, LiteralString, cast
 
 from psycopg import sql
 
 from vergent.db.connection import get_conn
-from vergent.models import ChunkRow, IndexableRecord, SeedData
+from vergent.models import (
+    ChunkRow,
+    HomeEnvironment,
+    IndexableRecord,
+    Intervention,
+    Learner,
+    LearnerProfile,
+    Medication,
+    ProgressMeasure,
+    SeedData,
+)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -205,3 +216,84 @@ def filter_chunk_ids(where: sql.Composable, params: dict[str, Any]) -> set[str]:
     stmt = sql.SQL("SELECT chunk_id FROM chunks WHERE {where}").format(where=where)
     with get_conn() as conn:
         return {row["chunk_id"] for row in conn.execute(stmt, params)}
+
+
+# --- Learner data ----------------------------------------------------------------------------
+
+
+class LearnerNotFoundError(LookupError):
+    pass
+
+
+def list_learner_ids() -> list[str]:
+    with get_conn() as conn:
+        return [r["learner_id"] for r in conn.execute("SELECT learner_id FROM learners ORDER BY 1")]
+
+
+def get_profiles(learner_ids: list[str]) -> dict[str, LearnerProfile]:
+    """Profiles keyed by learner id; unknown ids are absent."""
+    if not learner_ids:
+        return {}
+    params = {"ids": learner_ids}
+    with get_conn() as conn:
+        learners = conn.execute(
+            """SELECT learner_id, birth_year, diagnoses, support_level, communication_profile
+                 FROM learners WHERE learner_id = ANY(%(ids)s)""",
+            params,
+        ).fetchall()
+        homes = conn.execute(
+            """SELECT learner_id, household_type, home_languages, siblings, routine_stability,
+                      notes_redacted AS notes
+                 FROM home_environments WHERE learner_id = ANY(%(ids)s)""",
+            params,
+        ).fetchall()
+        meds = conn.execute(
+            """SELECT learner_id, medication_name, dosage, start_date, end_date
+                 FROM learner_medications WHERE learner_id = ANY(%(ids)s)
+                ORDER BY start_date""",
+            params,
+        ).fetchall()
+        interventions = conn.execute(
+            """SELECT id AS intervention_id, learner_id, name, domain, start_date, end_date
+                 FROM interventions WHERE learner_id = ANY(%(ids)s) ORDER BY start_date""",
+            params,
+        ).fetchall()
+    home_of = {h["learner_id"]: HomeEnvironment.model_validate(h) for h in homes}
+    return {
+        row["learner_id"]: LearnerProfile(
+            learner=Learner.model_validate(row),
+            home=home_of[row["learner_id"]],
+            medications=[
+                Medication.model_validate(m) for m in meds if m["learner_id"] == row["learner_id"]
+            ],
+            interventions=[
+                Intervention.model_validate(i)
+                for i in interventions
+                if i["learner_id"] == row["learner_id"]
+            ],
+        )
+        for row in learners
+    }
+
+
+def get_profile(learner_id: str) -> LearnerProfile:
+    if (profile := get_profiles([learner_id]).get(learner_id)) is None:
+        raise LearnerNotFoundError(f"unknown learner {learner_id}")
+    return profile
+
+
+def progress_measures(
+    learner_ids: list[str], date_from: date | None = None, date_to: date | None = None
+) -> list[ProgressMeasure]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT learner_id, intervention_id, domain, measure, score::float8 AS score,
+                      measured_at
+                 FROM progress_measures
+                WHERE learner_id = ANY(%(ids)s)
+                  AND (%(from)s::date IS NULL OR measured_at >= %(from)s::date)
+                  AND (%(to)s::date IS NULL OR measured_at <= %(to)s::date)
+                ORDER BY learner_id, domain, measured_at""",
+            {"ids": learner_ids, "from": date_from, "to": date_to},
+        ).fetchall()
+    return [ProgressMeasure.model_validate(r) for r in rows]

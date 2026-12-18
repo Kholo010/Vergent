@@ -104,6 +104,29 @@ class ProgressMeasure(_Model):
     measured_at: date
 
 
+class LearnerProfile(_Model):
+    """Everything structured we know about one learner (read from Postgres)."""
+
+    learner: Learner
+    home: HomeEnvironment
+    medications: list[Medication]
+    interventions: list[Intervention]
+
+    @property
+    def learner_id(self) -> str:
+        return self.learner.learner_id
+
+    def medications_on(self, day: date) -> list[Medication]:
+        return [m for m in self.medications if m.active_on(day)]
+
+    def interventions_on(self, day: date) -> list[Intervention]:
+        return [
+            i
+            for i in self.interventions
+            if i.start_date <= day and (i.end_date is None or day <= i.end_date)
+        ]
+
+
 # --- Seed containers -------------------------------------------------------------------------
 
 

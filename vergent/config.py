@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     learner_top_chunks: int = 3  # learner_score = sum of a learner's top-N chunk scores
 
+    # Generation (docs/architecture.md §5.2-6)
+    llm_model: str = "gpt-4o-mini"
+    llm_temperature: float = 0.2
+    llm_max_retries: int = 2
+    context_budget_tokens: int = 6000
+
     def require(self, field: Literal["openai_api_key", "pinecone_api_key"]) -> str:
         """Return a secret's value, or raise a clear error if it is not set."""
         value = getattr(self, field)
