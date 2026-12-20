@@ -212,3 +212,36 @@ class PineconeMetadata(_Model):
     def to_pinecone(self) -> dict[str, Any]:
         """Serialise for upsert. Empty lists are dropped; filters treat absent as no match."""
         return self.model_dump(mode="json", exclude_defaults=True)
+
+
+# --- Retrieval -------------------------------------------------------------------------------
+
+
+class FusedHit(_Model):
+    """A chunk after Reciprocal Rank Fusion, with its 1-based rank in each source."""
+
+    chunk_id: ChunkId
+    score: float = Field(ge=0)
+    ranks: dict[str, int]  # source name -> 1-based rank, e.g. {"semantic": 3, "keyword": 1}
+
+
+class RetrievedChunk(_Model):
+    chunk: ChunkRow
+    score: float = Field(ge=0)
+    semantic_rank: int | None = None
+    keyword_rank: int | None = None
+
+
+class LearnerMatch(_Model):
+    learner_id: LearnerId
+    score: float = Field(ge=0)  # sum of the learner's top chunk RRF scores
+    chunk_ids: list[ChunkId]  # the chunks that contributed, best first
+    hits: int = Field(ge=1)  # all fused chunks for this learner
+
+
+class SearchResult(_Model):
+    query: str
+    chunks: list[RetrievedChunk]  # fused, cut to top_n
+    learners: list[LearnerMatch]  # aggregated over *all* fused candidates
+    sources: dict[str, int]  # source name -> number of candidates it returned
+    warnings: list[str] = Field(default_factory=list)  # e.g. a source that failed

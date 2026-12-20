@@ -82,7 +82,7 @@ sequenceDiagram
         F->>PC: query(embedding, top_k=20, filter=to_pinecone())
         PC-->>RRF: ranked chunk_ids
     and Keyword
-        F->>PG: websearch_to_tsquery + ts_rank_cd, WHERE to_sql(), LIMIT 20
+        F->>PG: OR-of-lexemes tsquery + ts_rank_cd, WHERE to_sql(), LIMIT 20
         PG-->>RRF: ranked chunk_ids
     end
     RRF->>Agg: fused chunk list (score, ranks from each source)
@@ -90,7 +90,7 @@ sequenceDiagram
 ```
 
 ### 4.1 Structured Filtering
-A single `SearchFilters` dataclass is translated twice: `to_pinecone()` produces a metadata filter dict (`$in`, `$gte`, `$lte`), and `to_sql()` produces a parameterised `WHERE` clause. Both searches therefore see exactly the same candidate set. Filters are applied **before** ranking, not after, so `top_k` is never wasted on excluded records.
+A single `SearchFilters` Pydantic model (`retrieval/filters.py`) is translated twice: `to_pinecone()` produces a metadata filter dict (`$in`, `$gte`, `$lte`), and `to_sql()` produces a parameterised `WHERE` clause. Both searches therefore see exactly the same candidate set. Filters are applied **before** ranking, not after, so `top_k` is never wasted on excluded records. List filters match if *any* value matches (array overlap for `diagnoses`/`medications`), and different filters are ANDed. A test checks that both translations select identical chunk sets, and against the live index no Pinecone result has violated the SQL filter.
 
 | Filter | Pinecone | Postgres |
 |---|---|---|
@@ -104,7 +104,7 @@ A single `SearchFilters` dataclass is translated twice: `to_pinecone()` produces
 The query is embedded with the same OpenAI model used at ingestion, then `index.query(vector, top_k=20, filter, include_metadata=True)` runs through the Pinecone client directly. It returns `(chunk_id, rank)`. LlamaIndex's `PineconeVectorStore` is deliberately not used: it serialises node content into vector metadata, which would break the "no text in Pinecone" rule (§10).
 
 ### 4.3 Keyword Search
-PostgreSQL full-text search runs on `chunks.tsv` (a `GENERATED ALWAYS AS to_tsvector('english', text)` column with a GIN index), using `websearch_to_tsquery` and ranking by `ts_rank_cd`. It catches exact clinical terms, medication names and assessment codes that embeddings blur.
+PostgreSQL full-text search runs on `chunks.tsv` (a `GENERATED ALWAYS AS to_tsvector('english', text)` column with a GIN index), ranking by `ts_rank_cd`. The query's stemmed lexemes are **OR-ed** (`plainto_tsquery` with `&` replaced by `|`), because `websearch_to_tsquery` ANDs every term: a profile-length query for learner matching matched 0 chunks with AND, against 648 with OR. `ts_rank_cd` still ranks chunks that cover more terms first. It catches exact clinical terms, medication names and assessment codes that embeddings blur.
 
 ### 4.4 Reciprocal Rank Fusion
 ```
@@ -113,6 +113,9 @@ score(chunk) = Σ_source 1 / (k + rank_source(chunk))     k = 60
 - Only ranks are used, so cosine and `ts_rank` scores never need calibrating against each other.
 - A chunk found by both sources is naturally boosted.
 - The fused list is cut to `top_n = 12`, and each chunk keeps its `semantic_rank` / `keyword_rank` for transparency in the UI.
+- Ties are broken by the best single-source rank, then by chunk id, so results are deterministic.
+- **Graceful degradation:** both sources run in parallel. If one fails with an external-API error (missing key, no OpenAI credits, Pinecone unavailable), the search continues with the other and returns a warning. Other exceptions propagate.
+- Chunk ids returned by Pinecone but missing from Postgres (a stale index) are dropped with a warning to run `build_index.py --rebuild`.
 
 ## 5. Learner-Level Aggregation & Context Construction
 
@@ -121,7 +124,7 @@ Each chunk carries a `learner_id`, so fused chunks are grouped by learner:
 ```
 learner_score = sum of that learner's top-3 chunk RRF scores
 ```
-Taking only the top 3 stops learners with many notes from winning on volume alone. This drives **learner matching**: the query is built from the target learner's profile (diagnoses, medications, home environment, current goals), the target learner is excluded with `$nin`, and the results are ranked by `learner_score`. The UI then shows **structured overlap** computed in SQL (shared diagnoses, shared medications, same household type), so each match has an explainable reason as well as a similarity score.
+Taking only the top 3 stops learners with many notes from winning on volume alone. Learners are aggregated over **all** fused candidates, not just the `top_n` chunks returned for context. This drives **learner matching**: the query is built from the target learner's profile (diagnoses, medications, home environment, current goals), the target learner is excluded with `$nin`, and the results are ranked by `learner_score`. The UI then shows **structured overlap** computed in SQL (shared diagnoses, shared medications, same household type), so each match has an explainable reason as well as a similarity score.
 
 ### 5.2 Context Construction
 `generation/context.py` assembles a token-budgeted prompt context (about 6k tokens):
@@ -250,15 +253,16 @@ vergent/
   retrieval/filters.py       SearchFilters + to_pinecone() / to_sql()
   retrieval/semantic.py      Pinecone query
   retrieval/keyword.py       Postgres FTS query (via repositories)
-  retrieval/fusion.py        reciprocal_rank_fusion() (pure function)
+  retrieval/fusion.py        reciprocal_rank_fusion(), aggregate_by_learner() (pure functions)
   retrieval/hybrid.py        hybrid_search(): runs both searches, fuses, aggregates by learner
+  errors.py                  recognised OpenAI/Pinecone failures + short actionable messages
   generation/context.py      context builder + source_map
   generation/prompts.py      prompt templates per use case
   generation/llm.py          OpenAI call, Pydantic parsing, citation validation
   services/matching.py       use case orchestration (one function each)
   services/planning.py
   services/progress.py       + pandas trend / effectiveness stats
-scripts/  init_db.py · seed.py · build_index.py
+scripts/  init_db.py · seed.py · build_index.py · search.py (hybrid search CLI)
 tests/    unit: models, generator, redact, pipeline, filters, fusion, aggregation, context, citation
           validation (mocked OpenAI/Pinecone); integration: test_db (skipped if PostgreSQL is down)
 ```
@@ -280,6 +284,8 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 | 9 | Pydantic structured output + citation validation | Machine-checkable grounding; the UI can show unsupported claims | Slightly more prompt engineering |
 | 10 | No GraphRAG, agents, reranker or microservices | Out of scope for 4 days; the README marks the knowledge graph and evaluation as 🗺️ | Some multi-hop questions are answered less well |
 | 11 | Pydantic models at every boundary (seed → DB → chunks → Pinecone) | Invalid data fails fast; the Pinecone metadata whitelist is enforced by the `PineconeMetadata` schema (`extra="forbid"`) | A little conversion code at the DB boundary |
+| 12 | Keyword search ORs query terms | Long natural-language queries (learner profiles) still match; ranking rewards coverage | Less precise than AND for short queries, which RRF and semantic search offset |
+| 13 | Degrade to the remaining source when an external API fails | Search keeps working without OpenAI/Pinecone (e.g. no credits) | Quality drops silently unless the warning is shown, so the UI must display `warnings` |
 
 ## 10. Privacy Safeguards
 - **Synthetic data only.** No real learner data exists in the repository or the database.

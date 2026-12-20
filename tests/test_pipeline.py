@@ -116,20 +116,22 @@ def _openai_error(cls: type, status: int, code: str | None = None) -> Exception:
     return cls("error", response=response, body={"code": code, "message": "error"})
 
 
-def test_describe_indexing_error() -> None:
+def test_describe_api_error() -> None:
     import openai
     from pinecone import PineconeError
 
+    from vergent.errors import describe_api_error
+
     quota = _openai_error(openai.RateLimitError, 429, "insufficient_quota")
-    assert "no credits" in (pipeline.describe_indexing_error(quota) or "")
+    assert "no credits" in (describe_api_error(quota) or "")
     rate = _openai_error(openai.RateLimitError, 429, "rate_limit_exceeded")
-    assert "rate limit" in (pipeline.describe_indexing_error(rate) or "")
+    assert "rate limit" in (describe_api_error(rate) or "")
     auth = _openai_error(openai.AuthenticationError, 401)
-    assert "OPENAI_API_KEY" in (pipeline.describe_indexing_error(auth) or "")
-    assert pipeline.describe_indexing_error(PineconeError("index busy\ndetails")) == (
+    assert "OPENAI_API_KEY" in (describe_api_error(auth) or "")
+    assert describe_api_error(PineconeError("index busy\ndetails")) == (
         "Pinecone error: index busy"
     )
-    assert pipeline.describe_indexing_error(ValueError("bug")) is None
+    assert describe_api_error(ValueError("bug")) is None
 
 
 def test_embedder_uses_configured_retries(monkeypatch: pytest.MonkeyPatch) -> None:

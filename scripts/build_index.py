@@ -5,7 +5,8 @@ import logging
 import sys
 
 from vergent.config import MissingSettingError
-from vergent.ingestion.pipeline import describe_indexing_error, index_pinecone, index_postgres
+from vergent.errors import describe_api_error
+from vergent.ingestion.pipeline import index_pinecone, index_postgres
 
 
 def main() -> None:
@@ -30,7 +31,7 @@ def main() -> None:
     except MissingSettingError as exc:
         sys.exit(f"Pinecone: not indexed. {exc} Or run with --skip-pinecone.")
     except Exception as exc:
-        message = describe_indexing_error(exc)
+        message = describe_api_error(exc)
         if message is None:
             raise  # unexpected: keep the full traceback
         sys.exit(
