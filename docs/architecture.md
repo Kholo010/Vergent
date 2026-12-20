@@ -1,0 +1,311 @@
+# Vergent: Architecture
+
+> Scope: **MVP** (4-day build). Items marked 🗺️ are planned and not part of this design's implementation. Spec: [README.md](../README.md).
+
+## 1. Design Principles
+- **Modular monolith.** One Python app with one Streamlit process. Modules are split by concern, and there are no network hops between them.
+- **PostgreSQL is the source of truth.** Pinecone is a derived index and can always be rebuilt from Postgres.
+- **Deterministic where possible.** Matching scores, filters and progress statistics are computed in code. The LLM only writes narrative, and only from context that was supplied to it.
+- **Thin use of the framework.** LlamaIndex handles ingestion plumbing and the model clients. Retrieval logic stays in plain, testable functions.
+- **Privacy by default.** Only redacted text and non-identifying metadata leave the database.
+
+## 2. High-Level System Architecture
+
+```mermaid
+flowchart LR
+    subgraph UI["Streamlit UI (app/)"]
+        P1[Learner Matching]
+        P2[Session Planner]
+        P3[Progress Analysis]
+    end
+
+    subgraph Core["vergent/ (Python package)"]
+        S[services<br/>matching · planning · progress]
+        R[retrieval<br/>filters · semantic · keyword · RRF · aggregation]
+        G[generation<br/>context builder · prompts · citations]
+        I[ingestion<br/>redact · chunk · embed · upsert]
+        D[db<br/>repositories · SQL]
+    end
+
+    PG[(PostgreSQL<br/>records · metadata · full-text)]
+    PC[(Pinecone<br/>chunk vectors + metadata)]
+    OA[[OpenAI API<br/>embeddings · chat]]
+
+    P1 & P2 & P3 --> S
+    S --> R --> D --> PG
+    R --> PC
+    R -->|query embedding| OA
+    S --> G -->|chat completion| OA
+    S --> D
+    I --> D
+    I --> PC
+    I -->|embeddings| OA
+```
+
+**Request flow:** UI page → service (use case) → retrieval (filters + 2 searches + RRF) → aggregation/context → LLM → validated, cited answer → UI.
+
+## 3. Data Ingestion & Embedding Pipeline
+
+```mermaid
+flowchart LR
+    A[Synthetic seed data<br/>JSON/CSV] --> B[Load into Postgres<br/>learners · meds · home · records · measures]
+    B --> C[Redact PII<br/>names/contacts → pseudonyms]
+    C --> D[Chunk<br/>LlamaIndex SentenceSplitter]
+    D --> E[Attach metadata<br/>learner_id · record_type · date · diagnoses · meds · household]
+    E --> F[Write chunks to Postgres<br/>tsvector generated column]
+    E --> G[Embed<br/>OpenAI text-embedding-3-small]
+    G --> H[Upsert to Pinecone<br/>id = chunk_id]
+```
+
+| Step | Detail |
+|---|---|
+| Load | `scripts/seed.py` calls `vergent/data/generator.py`, which deterministically generates 30 fictional learners (Faker + templates, fixed seed) with 12 months of session notes, assessments and progress measures, about 1.2k records. Every object is a Pydantic model, and the whole seed is checked for referential integrity. |
+| Redact | `ingestion/redact.py` uses a regex + known-names dictionary to replace learner names with `L-0xx`, guardian names with `[GUARDIAN]`, and emails, phone numbers, SA ID numbers and addresses with `[EMAIL]`, `[PHONE]`, `[ID_NUMBER]`, `[ADDRESS]`. It runs **before** anything is stored, so no raw PII reaches Postgres, OpenAI or Pinecone. The seed script then re-scans all stored text and fails on any leak. |
+| Chunk | `SentenceSplitter(chunk_size=512, chunk_overlap=64)`. Most session notes fit in one chunk. |
+| Metadata | Denormalised filter fields are copied onto every chunk, so both stores can filter without joins. Dates are stored as integer `YYYYMMDD` for Pinecone range filters. |
+| Persist | Chunks are written to Postgres first, then upserted to Pinecone with the **same `chunk_id`**. Re-running is idempotent (upsert by id). |
+| Rebuild | `scripts/build_index.py --rebuild` re-embeds from Postgres, which is how drift between the two stores is fixed. |
+
+## 4. Hybrid RAG Retrieval Pipeline
+
+```mermaid
+sequenceDiagram
+    participant Svc as Service
+    participant F as Filters
+    participant PC as Pinecone (semantic)
+    participant PG as Postgres FTS (keyword)
+    participant RRF as RRF Fusion
+    participant Agg as Aggregator
+
+    Svc->>F: SearchFilters(learner_ids, record_types, date range, diagnoses, meds, household)
+    par Semantic
+        F->>PC: query(embedding, top_k=20, filter=to_pinecone())
+        PC-->>RRF: ranked chunk_ids
+    and Keyword
+        F->>PG: websearch_to_tsquery + ts_rank_cd, WHERE to_sql(), LIMIT 20
+        PG-->>RRF: ranked chunk_ids
+    end
+    RRF->>Agg: fused chunk list (score, ranks from each source)
+    Agg-->>Svc: chunks + learner-level groups
+```
+
+### 4.1 Structured Filtering
+A single `SearchFilters` dataclass is translated twice: `to_pinecone()` produces a metadata filter dict (`$in`, `$gte`, `$lte`), and `to_sql()` produces a parameterised `WHERE` clause. Both searches therefore see exactly the same candidate set. Filters are applied **before** ranking, not after, so `top_k` is never wasted on excluded records.
+
+| Filter | Pinecone | Postgres |
+|---|---|---|
+| Learner(s) / exclude learner | `learner_id $in / $nin` | `learner_id = ANY(%s)` |
+| Record type | `record_type $in` | `record_type = ANY(%s)` |
+| Date range | `record_date $gte/$lte` (int) | `record_date BETWEEN` |
+| Diagnoses / medications | `diagnoses $in`, `medications $in` (list fields) | `diagnoses && %s` (array overlap) |
+| Household type | `household_type $eq` | `household_type = %s` |
+
+### 4.2 Semantic Search
+The query is embedded with the same OpenAI model used at ingestion, then `index.query(vector, top_k=20, filter, include_metadata=True)` runs through the Pinecone client directly. It returns `(chunk_id, rank)`. LlamaIndex's `PineconeVectorStore` is deliberately not used: it serialises node content into vector metadata, which would break the "no text in Pinecone" rule (§10).
+
+### 4.3 Keyword Search
+PostgreSQL full-text search runs on `chunks.tsv` (a `GENERATED ALWAYS AS to_tsvector('english', text)` column with a GIN index), using `websearch_to_tsquery` and ranking by `ts_rank_cd`. It catches exact clinical terms, medication names and assessment codes that embeddings blur.
+
+### 4.4 Reciprocal Rank Fusion
+```
+score(chunk) = Σ_source 1 / (k + rank_source(chunk))     k = 60
+```
+- Only ranks are used, so cosine and `ts_rank` scores never need calibrating against each other.
+- A chunk found by both sources is naturally boosted.
+- The fused list is cut to `top_n = 12`, and each chunk keeps its `semantic_rank` / `keyword_rank` for transparency in the UI.
+
+## 5. Learner-Level Aggregation & Context Construction
+
+### 5.1 Aggregation
+Each chunk carries a `learner_id`, so fused chunks are grouped by learner:
+```
+learner_score = sum of that learner's top-3 chunk RRF scores
+```
+Taking only the top 3 stops learners with many notes from winning on volume alone. This drives **learner matching**: the query is built from the target learner's profile (diagnoses, medications, home environment, current goals), the target learner is excluded with `$nin`, and the results are ranked by `learner_score`. The UI then shows **structured overlap** computed in SQL (shared diagnoses, shared medications, same household type), so each match has an explainable reason as well as a similarity score.
+
+### 5.2 Context Construction
+`generation/context.py` assembles a token-budgeted prompt context (about 6k tokens):
+1. **Structured profile block** from Postgres: diagnoses, current medications, home environment summary, active interventions. Facts come from the database, not retrieval.
+2. **Computed statistics** (progress use case): per-domain score trends and before/during-intervention deltas, computed in pandas.
+3. **Evidence block**: fused chunks ordered by score, each labelled `[S1]…[Sn]`, with record type and date. When over budget, the lowest-scoring chunks are dropped first.
+
+A `source_map {S1: chunk_id, …}` is returned alongside the context for citation resolution.
+
+## 6. LLM Generation with Source Citations
+- **Model:** OpenAI chat model (default `gpt-4o-mini`, configurable), called through the LlamaIndex `OpenAI` LLM with `temperature=0.2`.
+- **Prompt rules:** answer only from the supplied context; cite every claim with `[Sx]`; reply "insufficient evidence" when the context does not support an answer; never diagnose, prescribe or change medication.
+- **Structured output:** the response must match a Pydantic schema per use case, for example:
+  ```python
+  class SessionPlan(BaseModel):
+      goals: list[CitedItem]
+      activities: list[CitedItem]
+      accommodations: list[CitedItem]
+      rationale: str
+
+
+  class CitedItem(BaseModel):
+      text: str
+      citations: list[str]  # ["S1", "S4"]
+  ```
+- **Citation validation:** every citation is checked against `source_map`. Unknown IDs are removed, and any item left with no valid citation is flagged "unsupported" in the UI. The UI renders citations as expanders that show the source chunk, its record type and date, and its semantic/keyword ranks.
+
+| Use case | Retrieval query | Deterministic part | LLM part |
+|---|---|---|---|
+| Learner matching | Target learner profile text, excluding the target | Ranking, structured overlap | Short "why similar / what worked" summary |
+| Session planning | Planner's goal + learner filter | Profile and active interventions | Cited session plan |
+| Progress & effectiveness | Domain/intervention terms + learner + date filter | Trends, before/during deltas (pandas) | Cited narrative interpretation |
+
+## 7. Database Entity Relationship Diagram
+
+```mermaid
+erDiagram
+    LEARNERS ||--o{ LEARNER_MEDICATIONS : takes
+    LEARNERS ||--|| HOME_ENVIRONMENTS : lives_in
+    LEARNERS ||--o{ RECORDS : has
+    LEARNERS ||--o{ INTERVENTIONS : receives
+    LEARNERS ||--o{ PROGRESS_MEASURES : measured_by
+    INTERVENTIONS |o--o{ PROGRESS_MEASURES : evaluated_by
+    RECORDS ||--o{ CHUNKS : split_into
+
+    LEARNERS {
+        text learner_id PK "pseudonym L-0xx"
+        int birth_year
+        text[] diagnoses
+        text support_level
+        text communication_profile
+    }
+    LEARNER_MEDICATIONS {
+        serial id PK
+        text learner_id FK
+        text medication_name
+        text dosage
+        date start_date
+        date end_date
+    }
+    HOME_ENVIRONMENTS {
+        text learner_id PK, FK
+        text household_type
+        text[] home_languages
+        int siblings
+        text routine_stability
+        text notes_redacted
+    }
+    RECORDS {
+        serial id PK
+        text learner_id FK
+        text record_type "session_note | assessment | report"
+        date record_date
+        text title
+        text body_redacted
+    }
+    CHUNKS {
+        text chunk_id PK "= Pinecone vector id"
+        int record_id FK
+        text learner_id FK
+        int chunk_index
+        text text
+        tsvector tsv "generated, GIN index"
+        text record_type "denormalised"
+        date record_date "denormalised"
+        text[] diagnoses "denormalised"
+        text[] medications "denormalised"
+        text household_type "denormalised"
+    }
+    INTERVENTIONS {
+        serial id PK
+        text learner_id FK
+        text name
+        text domain "communication | social | motor | regulation | academic"
+        date start_date
+        date end_date
+    }
+    PROGRESS_MEASURES {
+        serial id PK
+        text learner_id FK
+        int intervention_id FK "nullable"
+        text domain
+        text measure
+        numeric score
+        date measured_at
+    }
+```
+
+Raw (unredacted) text is never stored in the MVP. Seed data is redacted on load, so `*_redacted` columns are the only text columns. The filter fields are denormalised onto `CHUNKS` on purpose, so keyword search needs no joins and its filters mirror Pinecone's metadata exactly.
+
+## 8. Component Responsibilities
+
+```
+app/                         Streamlit pages: input widgets, rendering, no business logic
+  Home.py · pages/1_Learner_Matching.py · 2_Session_Planner.py · 3_Progress_Analysis.py
+vergent/
+  config.py                  pydantic-settings: API keys, model names, top_k, RRF k, token budget
+  models.py                  Pydantic domain models, used at every boundary
+  data/catalog.py            closed vocabularies (StrEnums) and the fictional domain catalog
+  data/generator.py          deterministic synthetic dataset generator
+  db/connection.py           psycopg connection pool
+  db/repositories.py         SQL for learners, profiles, chunks, keyword search, progress measures
+  db/schema.sql              DDL + indexes
+  ingestion/redact.py        PII redaction + leak detection
+  ingestion/pipeline.py      chunk → metadata → embed → write Postgres + Pinecone
+  retrieval/filters.py       SearchFilters + to_pinecone() / to_sql()
+  retrieval/semantic.py      Pinecone query
+  retrieval/keyword.py       Postgres FTS query (via repositories)
+  retrieval/fusion.py        reciprocal_rank_fusion() (pure function)
+  retrieval/hybrid.py        hybrid_search(): runs both searches, fuses, aggregates by learner
+  generation/context.py      context builder + source_map
+  generation/prompts.py      prompt templates per use case
+  generation/llm.py          OpenAI call, Pydantic parsing, citation validation
+  services/matching.py       use case orchestration (one function each)
+  services/planning.py
+  services/progress.py       + pandas trend / effectiveness stats
+scripts/  init_db.py · seed.py · build_index.py
+tests/    unit: models, generator, redact, pipeline, filters, fusion, aggregation, context, citation
+          validation (mocked OpenAI/Pinecone); integration: test_db (skipped if PostgreSQL is down)
+```
+
+Dependency direction: `app → services → (retrieval, generation, db)`; `retrieval → db`. No module imports from `app`, and services do not import each other.
+
+## 9. Architectural Decisions
+
+| # | Decision | Rationale | Trade-off |
+|---|---|---|---|
+| 1 | Modular monolith with Streamlit as the only runtime | Fits a 4-day build, with one deploy unit and simple debugging | Not horizontally scalable; an API layer can be extracted later |
+| 2 | Postgres is the source of truth; Pinecone is a derived index | One authoritative store; the index can always be rebuilt | Two writes on ingest; small risk of drift (handled by rebuild) |
+| 3 | Keyword search in Postgres FTS, not Pinecone sparse vectors | No extra models or infrastructure; exact-term matching; same filters as the SQL data | `ts_rank` is weaker than true BM25, which is acceptable because RRF uses ranks only |
+| 4 | RRF (k=60) for fusion | No score normalisation or tuning; robust and well understood | Ignores score magnitude |
+| 5 | Shared `SearchFilters` translated to both stores | Guarantees the same candidate set in both searches | Filter fields must be denormalised onto chunks |
+| 6 | Learner aggregation = sum of top-3 chunk scores | Simple, explainable, and resistant to note volume | Heuristic; may need tuning once evaluation exists (🗺️) |
+| 7 | Statistics in pandas; LLM writes narrative only | Numbers are reproducible and never hallucinated | Effectiveness is descriptive, not causal |
+| 8 | LlamaIndex for splitting, embeddings and the LLM client only; the Pinecone client is used directly | Saves boilerplate without hiding retrieval logic; full control over vector metadata | Does not use its vector-store, query-engine or agent abstractions |
+| 9 | Pydantic structured output + citation validation | Machine-checkable grounding; the UI can show unsupported claims | Slightly more prompt engineering |
+| 10 | No GraphRAG, agents, reranker or microservices | Out of scope for 4 days; the README marks the knowledge graph and evaluation as 🗺️ | Some multi-hop questions are answered less well |
+| 11 | Pydantic models at every boundary (seed → DB → chunks → Pinecone) | Invalid data fails fast; the Pinecone metadata whitelist is enforced by the `PineconeMetadata` schema (`extra="forbid"`) | A little conversion code at the DB boundary |
+
+## 10. Privacy Safeguards
+- **Synthetic data only.** No real learner data exists in the repository or the database.
+- **Redaction at the boundary.** PII is redacted on load, before chunking, embedding or any API call.
+- **Pseudonymous identifiers.** `learner_id` values (`L-0xx`) carry no personal information.
+- **Metadata whitelist.** Pinecone receives only `chunk_id`, `learner_id`, `record_type`, `record_date`, `diagnoses`, `medications` and `household_type`. Chunk text is stored only in Postgres and is fetched by id after retrieval.
+- **Bounded LLM role.** The prompt forbids diagnoses and medication advice. Every output carries a decision-support disclaimer.
+- **Secrets.** API keys live in `.env`, which is git-ignored; `.env.example` holds only placeholders.
+- **Minimal logging.** Application logs record query metadata and chunk ids, not note text.
+- 🗺️ Planned: authentication and role-based caseload access, audit log table, encryption at rest, data-retention policy, POPIA/GDPR review.
+
+## 11. MVP Limitations
+- **No authentication or access control.** Any user of the running app can see all synthetic learners.
+- **Rule-based redaction.** Regex/dictionary redaction can miss PII in free text. This is acceptable only because the data is synthetic.
+- **No reranking and no formal evaluation.** Retrieval quality is checked by hand. Evaluation is 🗺️.
+- **No knowledge graph.** Relationship questions (e.g. "learners on medication X who responded to intervention Y") rely on structured filters plus retrieval, not graph traversal.
+- **Descriptive effectiveness only.** Before/during deltas do not control for confounders and are not causal evidence.
+- **Synchronous, single-user.** Ingestion runs as a script; the app makes blocking API calls.
+- **English only.** FTS uses the `english` configuration, and prompts are English.
+- **Two-store consistency** depends on running `build_index.py` after data changes.
+
+## 12. Four-Day Delivery Plan
+
+| Day | Deliverable |
+|---|---|
+| 1 | Schema, config, synthetic data generator, redaction, ingestion to Postgres + Pinecone |
+| 2 | `SearchFilters`, semantic + keyword search, RRF, learner aggregation, unit tests |
+| 3 | Context builder, prompts, structured generation + citation validation, three services |
+| 4 | Streamlit pages, citation UI, README/architecture polish, end-to-end smoke test |
