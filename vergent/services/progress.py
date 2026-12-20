@@ -65,6 +65,7 @@ class InterventionEffect(_Model):
 
 class ProgressResult(_Model):
     learner_id: str
+    measures: list[ProgressMeasure]  # the data analysed, for charts and table views
     trends: list[DomainTrend]
     effects: list[InterventionEffect]
     narrative: ProgressNarrative | None
@@ -230,6 +231,7 @@ def analyse_progress(
 
     return ProgressResult(
         learner_id=learner_id,
+        measures=measures,
         trends=trends,
         effects=effects,
         narrative=narrative,

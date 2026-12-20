@@ -2,7 +2,7 @@
 
 **AI-powered therapeutic intelligence for therapists working with neurodivergent learners.**
 
-> 🚧 **Status:** MVP in active development. Features are marked **✅ MVP** (current build scope) or **🗺️ Planned** (roadmap).
+> **Status:** MVP complete. Features are marked **✅ Implemented**, **🟡 Partial** or **🗺️ Planned** (roadmap).
 
 ## Problem Statement
 Therapists who support neurodivergent learners hold large amounts of clinical, behavioural and developmental information. It is spread across session notes, assessments, medication records and reports on the home environment. Because it is so fragmented, it is slow and hard to spot meaningful patterns, find learners with similar profiles, or design personalised interventions.
@@ -14,15 +14,15 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 
 | Use case | Description | Status |
 |---|---|---|
-| **Intelligent learner matching** | Find learners with similar developmental characteristics, medications and home environments, and see which interventions worked for them | ✅ MVP |
-| **Personalised session planning** | Generate session plans (goals, activities, accommodations) grounded in the learner's history, with citations | ✅ MVP |
-| **Progress & intervention effectiveness analysis** | Track development over time and assess how effective each intervention has been | ✅ MVP |
-| Source citations for every response | Each answer links back to the records it drew on | ✅ MVP |
+| **Intelligent learner matching** | Find learners with similar developmental characteristics, medications and home environments, and see which interventions worked for them | ✅ Implemented |
+| **Personalised session planning** | Generate session plans (goals, activities, accommodations) grounded in the learner's history, with citations | ✅ Implemented |
+| **Progress & intervention effectiveness analysis** | Track development over time and compare scores before and during each intervention (descriptive) | ✅ Implemented |
+| Source citations for every response | Every AI claim cites the profile, statistic or record it is based on; claims without a valid citation are flagged | ✅ Implemented |
 | Knowledge graph build & relationship-based retrieval | Build a graph of learners, diagnoses, interventions and goals, and traverse it during retrieval | 🗺️ Planned |
 | RAG evaluation | Retrieval and generation quality metrics (see Evaluation Strategy) | 🗺️ Planned |
 | Cross-encoder reranking | Re-score fused results for higher precision | 🗺️ Planned |
 | Role-based access & audit logging | Limit each therapist to their own caseload and log every query | 🗺️ Planned |
-| Explainability panel | Show the retrieved chunks, scores and retrieval path behind each answer | 🗺️ Planned |
+| Explainability panel | Every answer lists its context sources with semantic and keyword ranks; a fuller view of scores and the retrieval path is planned | 🟡 Partial |
 
 ## Technology Stack
 
@@ -63,7 +63,19 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 4. **Reciprocal Rank Fusion (RRF)**: merge the two ranked lists into a single result set.
 5. **Grounded generation**: the OpenAI model answers only from the retrieved context and cites its sources.
 
-See [docs/architecture.md](docs/architecture.md) for the full design.
+See [docs/architecture.md](docs/architecture.md) for the full design, including the architectural decisions and known limitations.
+
+## Screenshots
+
+All data shown is synthetic.
+
+**Progress analysis:** scores over time per domain, with intervention start dates.
+
+![Progress chart for a synthetic learner](docs/images/progress-chart.png)
+
+**Learner matching:** computed overlap, measured intervention results, and an AI explanation that cites its sources.
+
+![Learner matching result](docs/images/learner-matching.png)
 
 ## Installation
 
@@ -81,10 +93,27 @@ uv run python scripts/build_index.py             # chunk into Postgres, embed + 
 # no API keys yet? build Postgres chunks only:
 uv run python scripts/build_index.py --skip-pinecone
 
-uv run streamlit run app/Home.py                 # UI (Day 4)
+uv run streamlit run app/Home.py                 # open http://localhost:8501
 ```
 
-**Development:** `uv run pytest` (DB tests run automatically when PostgreSQL is up, using a separate `vergent_test` database), `uv run ruff check .`, `uv run ruff format .`, `uv run ty check`.
+Without API keys the app still runs: search falls back to keyword-only, and pages show their computed results (rankings, overlap, statistics) with a warning in place of the AI text.
+
+**Try a search from the command line:**
+
+```bash
+uv run python scripts/search.py "frustration during transitions" --medication methylphenidate --type session_note
+```
+
+## Testing
+
+```bash
+uv run pytest          # 101 tests
+uv run ruff check . && uv run ruff format --check . && uv run ty check
+```
+
+- **Unit tests** cover models, redaction, filters, RRF, aggregation, context building, citation validation and statistics, with OpenAI and Pinecone mocked.
+- **Integration tests** run when PostgreSQL is up, against a separate `vergent_test` database. They cover keyword search, a check that the Pinecone and SQL filters select identical chunks, and the services end to end.
+- **UI smoke tests** run every Streamlit page headless with Streamlit's `AppTest`, using a fake LLM, including the no-OpenAI degraded path.
 
 ## Evaluation Strategy 🗺️ Planned
 Evaluation is not part of the MVP. The planned approach scores retrieval and generation against a hand-labelled question set built on the synthetic data:
@@ -95,17 +124,19 @@ Evaluation is not part of the MVP. The planned approach scores retrieval and gen
 
 ## Privacy & Responsible AI
 - **Synthetic data only.** The repository contains no real learner data.
-- **PII redaction before external calls.** Names and identifiers are replaced with pseudonymous IDs before any text reaches OpenAI or Pinecone.
+- **PII redaction before storage.** Names, phone numbers, emails, ID numbers and addresses are replaced with pseudonymous IDs or placeholders before anything is stored, embedded or sent to OpenAI. The seed script re-scans all stored text and fails if any PII leaked.
 - **Data minimisation.** Pinecone stores only vectors and non-identifying metadata. Source records stay in PostgreSQL.
 - **Human in the loop.** Outputs are decision support, not diagnoses or medical advice. Medication information is used only for retrieval and matching, never to make recommendations.
-- **Transparency.** Every response cites the records it is based on.
+- **Transparency.** Every AI claim cites its sources, and claims without a valid citation are flagged. Numbers come from code, not the model.
+- **Known limits.** Citations prove a source exists, not that the claim is right; before/during comparisons are descriptive, not causal; and redaction is rule-based. See the [limitations](docs/architecture.md#11-mvp-limitations).
 - **Planned:** role-based access control, audit logging, encryption at rest, and alignment with POPIA/GDPR.
 
 ## Roadmap
 - [ ] Knowledge graph build and relationship-based retrieval
 - [ ] RAG evaluation harness (retrieval + generation metrics)
 - [ ] Cross-encoder reranking
-- [ ] Explainability panel
+- [ ] Full explainability panel (scores and retrieval path)
+- [ ] Dark mode (chart colours are validated for the light theme only)
 - [ ] Role-based access and audit logging
 
 ## Disclaimer

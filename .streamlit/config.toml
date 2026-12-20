@@ -1,0 +1,14 @@
+[theme]
+base = "light"
+primaryColor = "#267D83"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EDF5F7"
+textColor = "#263449"
+baseRadius = "0.85rem"
+buttonRadius = "0.7rem"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

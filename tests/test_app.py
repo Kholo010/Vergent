@@ -1,0 +1,96 @@
+"""End-to-end smoke tests: every Streamlit page runs headless against the test DB, with
+keyword-only search and a fake LLM (no API keys needed)."""
+
+from pathlib import Path
+
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from tests.test_services_db import FakeLLM
+from vergent.config import MissingSettingError
+from vergent.generation import llm as llm_module
+from vergent.models import RawSeed
+from vergent.retrieval import hybrid
+from vergent.retrieval.keyword import keyword_search
+
+pytestmark = pytest.mark.db
+APP = Path(__file__).resolve().parents[1] / "app"
+
+
+@pytest.fixture
+def app_env(seeded: RawSeed, monkeypatch: pytest.MonkeyPatch) -> RawSeed:
+    monkeypatch.syspath_prepend(str(APP))
+    monkeypatch.setattr(hybrid, "DEFAULT_SOURCES", {"keyword": keyword_search})
+    monkeypatch.setattr(llm_module, "default_llm", lambda: FakeLLM())
+    st.cache_data.clear()
+    return seeded
+
+
+def run_page(name: str) -> AppTest:
+    at = AppTest.from_file(str(APP / name), default_timeout=60)
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def text_of(at: AppTest) -> str:
+    return "\n".join(m.value for m in at.markdown) + "\n".join(s.value for s in at.subheader)
+
+
+def test_home_shows_status(app_env: RawSeed) -> None:
+    at = run_page("Home.py")
+    assert at.title[0].value == "Vergent"
+    assert {m.label: m.value for m in at.metric}["Learners"] == "8"
+
+
+def test_matching_page(app_env: RawSeed) -> None:
+    at = run_page("pages/1_Learner_Matching.py")
+    learner = app_env.learners[0].learner_id
+    at.selectbox(key="matching_learner").select(learner)
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    text = text_of(at)
+    assert f"Learners similar to {learner}" in text
+    assert "What they share" in text and "Why similar" in text
+    assert ":gray-badge[M1]" in text  # citation badge rendered
+    assert len(at.dataframe) >= 1  # intervention effects table
+
+
+def test_planner_page_flags_unsupported_items(app_env: RawSeed) -> None:
+    at = run_page("pages/2_Session_Planner.py")
+    at.text_area[0].input("calm transitions")
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    text = text_of(at)
+    assert "#### Goals" in text and "#### Rationale" in text
+    assert "unsupported: no valid citation" in text  # the fake LLM's bogus Z9 citation
+    assert any("unsupported" in w.value for w in at.warning)
+
+
+def test_planner_requires_goal(app_env: RawSeed) -> None:
+    at = run_page("pages/2_Session_Planner.py")
+    at.button[0].click().run()
+    assert [e.value for e in at.error] == ["Enter a goal for the session."]
+
+
+def test_progress_page(app_env: RawSeed) -> None:
+    at = run_page("pages/3_Progress_Analysis.py")
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    text = text_of(at)
+    assert "#### Trends" in text and "Interventions: before vs during" in text
+    assert "Overview (AI, cited)" in text
+    assert len(at.get("vega_lite_chart")) == 1
+
+
+def test_pages_degrade_without_openai(app_env: RawSeed, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_key() -> FakeLLM:
+        raise MissingSettingError("OPENAI_API_KEY is not set.")
+
+    monkeypatch.setattr(llm_module, "default_llm", no_key)
+    at = run_page("pages/3_Progress_Analysis.py")
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    assert "#### Trends" in text_of(at)  # computed results still shown
+    assert any("OPENAI_API_KEY is not set" in w.value for w in at.warning)

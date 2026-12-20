@@ -1,0 +1,250 @@
+"""Shared Streamlit rendering. Pages hold inputs and layout only; logic lives in `vergent`."""
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, cast
+
+import altair as alt
+import pandas as pd
+import psycopg
+import streamlit as st
+
+from vergent.data.catalog import Domain
+from vergent.db import repositories as repo
+from vergent.db.repositories import LearnerNotFoundError
+from vergent.generation.context import Source
+from vergent.generation.schemas import CitedItem
+from vergent.models import ProgressMeasure
+from vergent.retrieval.hybrid import RetrievalError
+from vergent.services.progress import InterventionEffect
+
+DISCLAIMER = (
+    "Decision support only. Vergent does not diagnose or prescribe, and AI-generated text "
+    "can be wrong: check the cited sources before acting. All learners are synthetic."
+)
+
+# Chart colours: categorical slots 1-5 of the validated reference palette, assigned to
+# domains in a fixed order so a domain keeps its colour whatever is filtered.
+DOMAIN_COLORS: dict[str, str] = {
+    Domain.COMMUNICATION: "#257de0",
+    Domain.SOCIAL: "#f47230",
+    Domain.MOTOR: "#00b894",
+    Domain.REGULATION: "#f2a600",
+    Domain.ACADEMIC: "#ee7fac",
+}
+INK, INK_2, GRID, AXIS, SURFACE = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff"
+
+VERDICT_LABELS = {
+    "improved": "▲ improved",
+    "no clear change": "■ no clear change",
+    "declined": "▼ declined",
+    "insufficient data": "? insufficient data",
+}
+
+
+def page_setup(title: str, icon: str) -> None:
+    st.set_page_config(page_title=f"{title} · Vergent", page_icon=icon, layout="wide")
+    st.html(Path(__file__).with_name("style.css"))
+
+
+def footer() -> None:
+    st.divider()
+    st.caption(DISCLAIMER)
+
+
+# --- Learner selection -----------------------------------------------------------------------
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def learner_labels() -> dict[str, str]:
+    """``{learner_id: "L-007 · ASD, ADHD, dyslexia"}`` for selectors."""
+    profiles = repo.get_profiles(repo.list_learner_ids())
+    return {lid: f"{lid} · {', '.join(p.learner.diagnoses)}" for lid, p in sorted(profiles.items())}
+
+
+def learner_select(key: str, label: str = "Learner") -> str | None:
+    labels = learner_labels()
+    if not labels:
+        st.warning("No learners found. Run `scripts/seed.py` to load the synthetic data.")
+        return None
+    return st.selectbox(label, list(labels), format_func=labels.__getitem__, key=key)
+
+
+# --- Running services ------------------------------------------------------------------------
+
+
+def run_service(state_key: str, spinner: str, fn: Callable[[], Any]) -> None:
+    """Run a service call and keep its result in session state across reruns."""
+    try:
+        with st.spinner(spinner):
+            st.session_state[state_key] = fn()
+    except psycopg.OperationalError:
+        st.error("Can't reach PostgreSQL. Start it with `docker compose up -d --wait`.")
+    except (LearnerNotFoundError, RetrievalError, ValueError) as exc:
+        st.error(str(exc))
+
+
+def show_warnings(warnings: Sequence[str]) -> None:
+    for warning in warnings:
+        st.warning(warning, icon="⚠️")
+
+
+# --- Citations -------------------------------------------------------------------------------
+
+
+def _badges(labels: Sequence[str]) -> str:
+    return " ".join(f":gray-badge[{label}]" for label in labels)
+
+
+def render_source(source: Source) -> None:
+    if source.kind == "evidence":
+        ranks = (
+            f"semantic rank {source.semantic_rank or '–'} · "
+            f"keyword rank {source.keyword_rank or '–'}"
+        )
+        st.markdown(
+            f"**{source.label}** · {source.record_type} · {source.record_date} · "
+            f"{source.learner_id}  \n:small[{ranks}]"
+        )
+    else:
+        st.markdown(f"**{source.label}** · {source.title}")
+    st.text(source.text)
+
+
+def render_items(items: Sequence[CitedItem], sources: dict[str, Source]) -> None:
+    """Claims with citation badges, then one expander with the sources this section cites."""
+    if not items:
+        st.caption("None.")
+        return
+    lines = []
+    for item in items:
+        if item.supported:
+            lines.append(f"- {item.text} {_badges(item.citations)}")
+        else:
+            lines.append(f"- {item.text} :orange-badge[⚠ unsupported: no valid citation]")
+    st.markdown("\n".join(lines))
+    cited = list(dict.fromkeys(c for item in items for c in item.citations if c in sources))
+    if cited:
+        with st.expander(f"Sources: {', '.join(cited)}"):
+            for label in cited:
+                render_source(sources[label])
+
+
+def sources_expander(sources: dict[str, Source], title: str = "All context sources") -> None:
+    with st.expander(f"{title} ({len(sources)})"):
+        st.caption(
+            "Everything the AI was given. P = learner profile, M = computed statistic, "
+            "S = record retrieved by hybrid search."
+        )
+        for source in sources.values():
+            render_source(source)
+
+
+# --- Tables & charts -------------------------------------------------------------------------
+
+
+def show_effects(effects: Sequence[InterventionEffect]) -> None:
+    """Compact before/during table; the verdict column always stays in view."""
+    frame = pd.DataFrame(
+        [
+            {
+                "Intervention": e.name,
+                "Domain": str(e.domain),
+                "Period": f"{e.start_date} → {e.end_date or 'ongoing'}",
+                "Before": e.baseline_mean,
+                "During": e.during_mean,
+                "Change": e.delta,
+                "Verdict": VERDICT_LABELS[e.verdict],
+            }
+            for e in effects
+        ]
+    )
+    st.dataframe(
+        frame,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Before": st.column_config.NumberColumn(format="%.1f", help="Mean score before"),
+            "During": st.column_config.NumberColumn(format="%.1f", help="Mean score during"),
+            "Change": st.column_config.NumberColumn(format="%+.1f"),
+        },
+    )
+
+
+def progress_chart(
+    measures: Sequence[ProgressMeasure], effects: Sequence[InterventionEffect]
+) -> alt.LayerChart:
+    df = pd.DataFrame(
+        [
+            {
+                "date": m.measured_at,
+                "domain": str(m.domain),
+                "measure": m.measure,
+                "score": m.score,
+            }
+            for m in measures
+        ]
+    )
+    domains = [d for d in DOMAIN_COLORS if d in set(df["domain"])]
+    color = alt.Color(
+        "domain:N",
+        scale=alt.Scale(domain=domains, range=[DOMAIN_COLORS[d] for d in domains]),
+        legend=alt.Legend(orient="top", title=None, labelColor=INK_2) if len(domains) > 1 else None,
+    )
+    x = alt.X(
+        "date:T",
+        title=None,
+        axis=alt.Axis(format="%b", grid=False, domainColor=AXIS, tickColor=AXIS, labelColor=INK_2),
+    )
+    y = alt.Y(
+        "score:Q",
+        title="Score (0–100)",
+        scale=alt.Scale(domain=[0, 100]),
+        axis=alt.Axis(gridColor=GRID, domainColor=AXIS, labelColor=INK_2, titleColor=INK_2),
+    )
+    tooltip = [
+        alt.Tooltip("domain:N", title="Domain"),
+        alt.Tooltip("measure:N", title="Measure"),
+        alt.Tooltip("date:T", title="Date", format="%d %b %Y"),
+        alt.Tooltip("score:Q", title="Score", format=".1f"),
+    ]
+    base = alt.Chart(df).encode(x=x, y=y, color=color)
+    lines = base.mark_line(strokeWidth=2)
+    points = base.mark_point(filled=True, size=70, opacity=1, stroke=SURFACE, strokeWidth=2)
+    hit_targets = base.encode(tooltip=tooltip).mark_point(size=500, opacity=0)  # > the mark
+    last = df.sort_values("date").groupby("domain").tail(1)
+    end_labels = (
+        alt.Chart(last)
+        .encode(x="date:T", y="score:Q", text="domain:N")
+        .mark_text(align="left", dx=10, color=INK, fontSize=12)
+    )
+    layers: list[Any] = [lines, points, hit_targets, end_labels]
+    if effects:
+        # Earliest intervention labelled at the top; each rule stops at its own label, so a
+        # later rule never crosses an earlier label. One shared 0-100 y-axis throughout.
+        starts = (
+            pd.DataFrame([{"date": e.start_date, "label": f"{e.name} starts"} for e in effects])
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+        starts["y"] = [99 - 7 * i for i in range(len(starts))]
+        starts["zero"] = 0
+        rules = (
+            alt.Chart(starts)
+            .encode(
+                x="date:T",
+                y="zero:Q",
+                y2="y:Q",
+                tooltip=[alt.Tooltip("label:N", title="Intervention")],
+            )
+            .mark_rule(strokeDash=[4, 4], color=INK_2, strokeWidth=1)
+        )
+        labels = (
+            alt.Chart(starts)
+            .encode(x="date:T", y="y:Q", text="label:N")
+            .mark_text(align="left", dx=4, baseline="top", color=INK_2, fontSize=11)
+        )
+        layers += [rules, labels]
+    chart = alt.layer(*layers).properties(height=340, padding={"right": 110, "top": 8})
+    # Altair's config decorators are untyped for checkers; the result is still a LayerChart.
+    return cast(alt.LayerChart, chart.configure_view(stroke=None))
