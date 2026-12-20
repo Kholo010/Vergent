@@ -124,7 +124,7 @@ Each chunk carries a `learner_id`, so fused chunks are grouped by learner:
 ```
 learner_score = sum of that learner's top-3 chunk RRF scores
 ```
-Taking only the top 3 stops learners with many notes from winning on volume alone. Learners are aggregated over **all** fused candidates, not just the `top_n` chunks returned for context. This drives **learner matching**: the query is built from the target learner's profile (diagnoses, medications, home environment, current goals), the target learner is excluded with `$nin`, and the results are ranked by `learner_score`. The UI then shows **structured overlap** computed in SQL (shared diagnoses, shared medications, same household type), so each match has an explainable reason as well as a similarity score.
+Taking only the top 3 stops learners with many notes from winning on volume alone. Learners are aggregated over **all** fused candidates, not just the `top_n` chunks returned for context. This drives **learner matching**: the query is built from the target learner's profile (diagnoses, medications, home environment, current goals), the target learner is excluded with `$nin`, and the results are ranked by `learner_score`. Each match also gets a **structured overlap** computed in code from the two profiles (shared diagnoses, shared current medications, same household type and routine stability, shared intervention domains), so it has an explainable reason as well as a similarity score. "What worked" comes from that learner's measured intervention effectiveness (§6).
 
 ### 5.2 Context Construction
 `generation/context.py` assembles a token-budgeted prompt context (about 6k tokens):
@@ -132,7 +132,9 @@ Taking only the top 3 stops learners with many notes from winning on volume alon
 2. **Computed statistics** (progress use case): per-domain score trends and before/during-intervention deltas, computed in pandas.
 3. **Evidence block**: fused chunks ordered by score, each labelled `[S1]…[Sn]`, with record type and date. When over budget, the lowest-scoring chunks are dropped first.
 
-A `source_map {S1: chunk_id, …}` is returned alongside the context for citation resolution.
+Profiles and statistics are citable too, labelled `[P1]…` and `[M1]…`, so a claim drawn from the database or from pandas can be grounded just like one drawn from a note. Profile and statistic blocks are always included; only evidence is trimmed to the budget, which is counted with `tiktoken`.
+
+A `source_map {P1|M1|S1: Source, …}` is returned alongside the context for citation resolution. Each `Source` keeps its kind, title, text and (for evidence) chunk id, date and retrieval ranks.
 
 ## 6. LLM Generation with Source Citations
 - **Model:** OpenAI chat model (default `gpt-4o-mini`, configurable), called through the LlamaIndex `OpenAI` LLM with `temperature=0.2`.
@@ -150,11 +152,14 @@ A `source_map {S1: chunk_id, …}` is returned alongside the context for citatio
       text: str
       citations: list[str]  # ["S1", "S4"]
   ```
-- **Citation validation:** every citation is checked against `source_map`. Unknown IDs are removed, and any item left with no valid citation is flagged "unsupported" in the UI. The UI renders citations as expanders that show the source chunk, its record type and date, and its semantic/keyword ranks.
+- **Citation validation** (`generation/citations.py`): every citation is checked against `source_map`. Citation markers the model puts in the text are moved to `citations`, unknown IDs are removed, and any item left with no valid citation is flagged "unsupported" in the UI. The `supported` and `dropped_citations` fields are hidden from the schema sent to the model. The UI renders citations as expanders that show the source, its record type and date, and its semantic/keyword ranks.
+- **Validation checks existence, not truth.** A claim can cite real blocks and still misread them. In testing, matching once called two learners "both two-parent, high routine stability" when the target was single-parent, medium. The fix was to stop asking the model to compare profiles: matching now gets a computed **Overlap** block that states similarities *and* differences, and the prompt confines "why similar" to it.
+- **One call per match.** Asked for a list of explanations, gpt-4o-mini often returned a single entry. Matching therefore makes one `MatchExplanation` call per matched learner, in parallel, which guarantees coverage.
+- **Degradation:** if the LLM call fails with an external-API error, services still return their deterministic results (rankings, overlap, statistics) with `narrative=None` and a warning.
 
 | Use case | Retrieval query | Deterministic part | LLM part |
 |---|---|---|---|
-| Learner matching | Target learner profile text, excluding the target | Ranking, structured overlap | Short "why similar / what worked" summary |
+| Learner matching | Target learner profile text, excluding the target | Ranking, structured overlap, matches' intervention effectiveness | Short "why similar / what worked" summary, one call per match |
 | Session planning | Planner's goal + learner filter | Profile and active interventions | Cited session plan |
 | Progress & effectiveness | Domain/intervention terms + learner + date filter | Trends, before/during deltas (pandas) | Cited narrative interpretation |
 
@@ -257,8 +262,10 @@ vergent/
   retrieval/hybrid.py        hybrid_search(): runs both searches, fuses, aggregates by learner
   errors.py                  recognised OpenAI/Pinecone failures + short actionable messages
   generation/context.py      context builder + source_map
-  generation/prompts.py      prompt templates per use case
-  generation/llm.py          OpenAI call, Pydantic parsing, citation validation
+  generation/schemas.py      Pydantic output schemas (CitedItem, SessionPlan, ...)
+  generation/prompts.py      shared safety rules + prompt template per use case
+  generation/citations.py    citation validation (pure function)
+  generation/llm.py          OpenAI call via LlamaIndex, Pydantic parsing, degradation
   services/matching.py       use case orchestration (one function each)
   services/planning.py
   services/progress.py       + pandas trend / effectiveness stats
@@ -286,6 +293,9 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 | 11 | Pydantic models at every boundary (seed → DB → chunks → Pinecone) | Invalid data fails fast; the Pinecone metadata whitelist is enforced by the `PineconeMetadata` schema (`extra="forbid"`) | A little conversion code at the DB boundary |
 | 12 | Keyword search ORs query terms | Long natural-language queries (learner profiles) still match; ranking rewards coverage | Less precise than AND for short queries, which RRF and semantic search offset |
 | 13 | Degrade to the remaining source when an external API fails | Search keeps working without OpenAI/Pinecone (e.g. no credits) | Quality drops silently unless the warning is shown, so the UI must display `warnings` |
+| 14 | Profiles and statistics are citable blocks (`P`, `M`) | Every claim can be grounded, not only claims from notes, so validation can stay strict | Larger context; fixed blocks are never trimmed |
+| 15 | Matching: computed Overlap block + one LLM call per match | Removes a real hallucination (the model comparing profiles) and guarantees every match is explained | N small calls instead of one |
+| 16 | Effectiveness verdicts from fixed thresholds (±5 points, ≥1 baseline and ≥2 during measures) | Deterministic and explainable | Arbitrary cut-offs; descriptive only |
 
 ## 10. Privacy Safeguards
 - **Synthetic data only.** No real learner data exists in the repository or the database.
@@ -302,7 +312,8 @@ Dependency direction: `app → services → (retrieval, generation, db)`; `retri
 - **Rule-based redaction.** Regex/dictionary redaction can miss PII in free text. This is acceptable only because the data is synthetic.
 - **No reranking and no formal evaluation.** Retrieval quality is checked by hand. Evaluation is 🗺️.
 - **No knowledge graph.** Relationship questions (e.g. "learners on medication X who responded to intervention Y") rely on structured filters plus retrieval, not graph traversal.
-- **Descriptive effectiveness only.** Before/during deltas do not control for confounders and are not causal evidence.
+- **Descriptive effectiveness only.** Before/during deltas do not control for confounders and are not causal evidence. The system prompt forbids causal wording, but the model does not always comply, so the therapist must read narratives critically.
+- **Citations prove a source exists, not that the claim is right.** Matching's main risk is reduced by the Overlap block; other narratives can still misread their sources. Automated faithfulness evaluation is 🗺️ Planned.
 - **Synchronous, single-user.** Ingestion runs as a script; the app makes blocking API calls.
 - **English only.** FTS uses the `english` configuration, and prompts are English.
 - **Two-store consistency** depends on running `build_index.py` after data changes.
