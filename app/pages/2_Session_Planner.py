@@ -8,7 +8,6 @@ import streamlit as st
 from components import (
     footer,
     learner_select,
-    page_setup,
     render_items,
     run_service,
     show_warnings,
@@ -16,7 +15,6 @@ from components import (
 )
 from vergent.services.planning import SessionPlanResult, plan_session
 
-page_setup("Session planner", "🗓️")
 st.title("Session planner")
 st.caption(
     "Retrieves this learner's records relevant to your goal and drafts a plan. Every item "

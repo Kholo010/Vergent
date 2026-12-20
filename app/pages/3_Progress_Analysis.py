@@ -9,7 +9,6 @@ import streamlit as st
 from components import (
     footer,
     learner_select,
-    page_setup,
     progress_chart,
     render_items,
     run_service,
@@ -20,7 +19,6 @@ from components import (
 from vergent.data.catalog import Domain
 from vergent.services.progress import ProgressResult, analyse_progress
 
-page_setup("Progress analysis", "📈")
 st.title("Progress analysis")
 st.caption(
     "Scores, trends and before/during comparisons are computed from recorded measures. "

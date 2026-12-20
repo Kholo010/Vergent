@@ -7,7 +7,6 @@ import streamlit as st
 from components import (
     footer,
     learner_select,
-    page_setup,
     render_items,
     render_source,
     run_service,
@@ -17,7 +16,6 @@ from components import (
 )
 from vergent.services.matching import MatchingResult, Overlap, find_similar_learners
 
-page_setup("Learner matching", "🧩")
 st.title("Learner matching")
 st.caption(
     "Ranks learners by hybrid search over their records, using the selected learner's "

@@ -1,6 +1,7 @@
 """Shared Streamlit rendering. Pages hold inputs and layout only; logic lives in `vergent`."""
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import altair as alt
@@ -43,6 +44,7 @@ VERDICT_LABELS = {
 
 def page_setup(title: str, icon: str) -> None:
     st.set_page_config(page_title=f"{title} · Vergent", page_icon=icon, layout="wide")
+    st.html(Path(__file__).with_name("style.css"))
 
 
 def footer() -> None:

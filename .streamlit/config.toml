@@ -1,6 +1,11 @@
 [theme]
-# Chart colours are validated against the light surface (#ffffff); dark mode is not yet supported.
 base = "light"
+primaryColor = "#267D83"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EDF5F7"
+textColor = "#263449"
+baseRadius = "0.85rem"
+buttonRadius = "0.7rem"
 
 [server]
 headless = true
