@@ -21,7 +21,7 @@ _CONTEXT = "Context:\n\n{context}"
 
 SESSION_PLAN = (
     "Plan the next therapy session for learner {learner_id}.\n"
-    "Therapist's goal: {goal}\n\n"
+    "Session goal or therapy type: {goal}\n\n"
     "Build on what the records show is working and avoid known triggers. "
     "Keep goals measurable and activities realistic for one session.\n\n" + _CONTEXT
 )

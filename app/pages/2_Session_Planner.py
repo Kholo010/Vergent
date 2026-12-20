@@ -15,7 +15,12 @@ from components import (
     sources_expander,
     workspace_banner,
 )
-from vergent.services.planning import SessionPlanResult, plan_session
+from vergent.services.planning import (
+    FOCUS_QUESTION,
+    SessionPlanResult,
+    has_session_focus,
+    plan_session,
+)
 
 workspace_banner(
     "Session planner",
@@ -23,7 +28,9 @@ workspace_banner(
     "Turn a session goal into activities and accommodations grounded in the learner’s records.",
 )
 section_heading(
-    "calendar_today", "Session details", "Choose a learner, set a date and describe your goal."
+    "calendar_today",
+    "Session details",
+    "Choose a learner, set a date and enter a goal or therapy type.",
 )
 
 with st.form("planner"):
@@ -32,8 +39,8 @@ with st.form("planner"):
         learner_id = learner_select("planner_learner")
     as_of = schedule.date_input("Plan as of", value=date.today(), max_value=date.today())
     goal = st.text_area(
-        "Goal for the next session",
-        placeholder="e.g. improve reading fluency while keeping them regulated during transitions",
+        "Session goal or therapy type",
+        placeholder="e.g. practise turn-taking, speech therapy or occupational therapy",
     )
     with st.container(
         horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
@@ -44,8 +51,9 @@ with st.form("planner"):
         )
 
 if submitted and learner_id:
-    if not goal.strip():
-        st.error("Enter a goal for the session.")
+    if not has_session_focus(goal):
+        st.session_state.pop("planner_result", None)
+        st.error(FOCUS_QUESTION)
     else:
         run_service(
             "planner_result",
@@ -56,7 +64,7 @@ if submitted and learner_id:
 result: SessionPlanResult | None = st.session_state.get("planner_result")
 if result:
     st.subheader(f"Session plan for {result.learner_id}")
-    st.markdown(f"**Goal:** {result.goal}")
+    st.markdown(f"**Session focus:** {result.goal}")
     show_warnings(result.warnings)
     plan = result.plan
     if plan is None:
