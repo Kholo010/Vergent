@@ -14,6 +14,7 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 
 | Use case | Description | Status |
 |---|---|---|
+| **Ask Vergent** | One conversational agent selects and combines learner matching, progress analysis and planning tools | ✅ Implemented |
 | **Intelligent learner matching** | Find learners with similar developmental characteristics, medications and home environments, and see which interventions worked for them | ✅ Implemented |
 | **Personalised session planning** | Generate session plans (goals, activities, accommodations) grounded in the learner's history, with citations | ✅ Implemented |
 | **Progress & intervention effectiveness analysis** | Track development over time and compare scores before and during each intervention (descriptive) | ✅ Implemented |
@@ -30,7 +31,7 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 |---|---|
 | Language | Python 3.12 |
 | UI | Streamlit |
-| RAG orchestration | LlamaIndex |
+| Conversational agent | LangChain `create_agent` with three tools |
 | Structured data, metadata & keyword search | PostgreSQL |
 | Vector store (semantic search) | Pinecone |
 | Embeddings & generation | OpenAI |
@@ -39,7 +40,7 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 
 ```
                 ┌───────────────────────────┐
- Learner data ─►│ Ingestion (LlamaIndex)    │  redact PII → chunk → attach metadata → embed
+ Learner data ─►│ Ingestion (LangChain)     │  redact PII → chunk → attach metadata → embed
                 └─────┬───────────────┬─────┘
                       ▼               ▼
               ┌──────────────┐  ┌──────────────┐
@@ -48,10 +49,10 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
               │ metadata,    │  │ + metadata   │
               │ full-text    │  │              │
               └──────┬───────┘  └──────┬───────┘
-  Query ──► metadata filters ──► keyword search │ semantic search
+  Tools ──► metadata filters ──► BM25 search    │ semantic search
                       └──────► RRF fusion ◄─────┘
                                   ▼
-                       OpenAI LLM (grounded prompt)
+                       LangChain agent or standalone form
                                   ▼
                    Streamlit: answer + cited sources
 ```
@@ -59,7 +60,7 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 **Hybrid retrieval (MVP)**
 1. **Structured metadata filtering**: narrow the search by learner, record type, date range, diagnosis, medication or home-environment attributes.
 2. **Semantic search**: OpenAI embeddings queried in Pinecone.
-3. **Keyword search**: PostgreSQL full-text search, for exact clinical terms, medication names and assessment codes.
+3. **Keyword search**: BM25 using PostgreSQL English full-text lexemes for exact clinical terms, medication names and assessment codes.
 4. **Reciprocal Rank Fusion (RRF)**: merge the two ranked lists into a single result set.
 5. **Grounded generation**: the OpenAI model answers only from the retrieved context and cites its sources.
 
@@ -98,6 +99,22 @@ uv run streamlit run app/Home.py                 # open http://localhost:8501
 
 Without API keys the app still runs: search falls back to keyword-only, and pages show their computed results (rankings, overlap, statistics) with a warning in place of the AI text.
 
+### Ask Vergent
+
+Open **Ask Vergent** from Home or the sidebar, select one synthetic learner and enter a question. Try these prompts in sequence.
+
+- “Which two learners have similar support needs?”
+- “How did regulation change from March through August 2026?”
+- “Review that progress and plan a session for calmer transitions.”
+
+The [LangChain agent](https://docs.langchain.com/oss/python/langchain/agents) chooses from `match_learners`, `analyse_progress` and `plan_session`. It can combine all three in a turn. The answer shows the tools that ran, limitations and expandable sources. Claims with unknown or missing citations are withheld. Inspect the linked evidence before acting.
+
+Chat requires `OPENAI_API_KEY` and a model supporting tool calls and native structured output. Pinecone is optional for BM25-only retrieval. Chat sends your question, recent conversation and selected evidence to OpenAI. Use synthetic data only. Switch learners or choose **Clear chat** to reset the conversation. The original three forms remain available.
+
+### Updating an existing installation
+
+Run `uv sync --locked`. The token-aware splitter can change chunk boundaries. Keep the existing database and seed data. To refresh a dedicated Vergent vector index, run `uv run python scripts/build_index.py --rebuild` after checking `PINECONE_INDEX`. **This deletes all vectors in the target index before re-embedding and incurs embedding costs.** For local keyword-only use, run `uv run python scripts/build_index.py --skip-pinecone` and leave the Pinecone key unset.
+
 **Try a search from the command line:**
 
 ```bash
@@ -107,12 +124,13 @@ uv run python scripts/search.py "frustration during transitions" --medication me
 ## Testing
 
 ```bash
-uv run pytest          # 101 tests
+uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run ty check
 ```
 
 - **Unit tests** cover models, redaction, filters, RRF, aggregation, context building, citation validation and statistics, with OpenAI and Pinecone mocked.
 - **Integration tests** run when PostgreSQL is up, against a separate `vergent_test` database. They cover keyword search, a check that the Pinecone and SQL filters select identical chunks, and the services end to end.
+- **Agent tests** exercise the LangChain loop with scripted OpenAI HTTP responses, including compound requests, call limits and citation rejection. They check dispatch and evidence handling. Live model routing quality needs separate evaluation.
 - **UI smoke tests** run every Streamlit page headless with Streamlit's `AppTest`, using a fake LLM, including the no-OpenAI degraded path.
 
 ## Evaluation Strategy 🗺️ Planned

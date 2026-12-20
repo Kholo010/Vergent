@@ -24,7 +24,6 @@ class Settings(BaseSettings):
 
     embed_model: str = "text-embedding-3-small"
     embed_dim: int = 1536
-    # Applied by both the OpenAI client and LlamaIndex's retry loop, so attempts multiply.
     embed_max_retries: int = 2
     chunk_size: int = 512
     chunk_overlap: int = 64

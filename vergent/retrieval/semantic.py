@@ -8,17 +8,17 @@ from vergent.retrieval.filters import SearchFilters
 
 
 class QueryEmbedder(Protocol):
-    def get_query_embedding(self, query: str) -> list[float]: ...
+    def embed_query(self, query: str, /) -> list[float]: ...
 
 
 @lru_cache(maxsize=1)
 def _default_clients() -> tuple[QueryEmbedder, Any]:
     """Embedding model and Pinecone index, built once per process from settings."""
-    from llama_index.embeddings.openai import OpenAIEmbedding
+    from langchain_openai import OpenAIEmbeddings
     from pinecone import Pinecone
 
     settings = get_settings()
-    embedder = OpenAIEmbedding(
+    embedder = OpenAIEmbeddings(
         model=settings.embed_model,
         api_key=settings.require("openai_api_key"),
         max_retries=settings.embed_max_retries,
@@ -42,7 +42,7 @@ def semantic_search(
         default_embedder, default_index = _default_clients()
         embedder, index = embedder or default_embedder, index or default_index
     kwargs: dict[str, Any] = {
-        "vector": embedder.get_query_embedding(query),
+        "vector": embedder.embed_query(query),
         "top_k": top_k,
         "include_metadata": False,
     }

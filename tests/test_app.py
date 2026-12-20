@@ -94,3 +94,69 @@ def test_pages_degrade_without_openai(app_env: RawSeed, monkeypatch: pytest.Monk
     assert not at.exception, at.exception
     assert "#### Trends" in text_of(at)  # computed results still shown
     assert any("OPENAI_API_KEY is not set" in w.value for w in at.warning)
+
+
+def test_chat_scopes_history_and_displays_validated_sources(app_env, monkeypatch):
+    from tests.test_agent import scripted_model
+    from vergent import agent
+
+    monkeypatch.setattr(agent, "chat_model", lambda: scripted_model(["plan_session"]))
+    at = run_page("pages/4_Chat.py")
+    at.chat_input[0].set_value("Plan for calm transitions").run()
+    assert not at.exception
+    assert len(at.chat_message) == 2
+    assert any("Supported finding" in t.value for t in at.text)
+    assert all("Invented finding" not in t.value for t in at.text)
+    assert any(e.label.startswith("Verified sources") for e in at.expander)
+    at.selectbox(key="chat_learner").select(app_env.learners[1].learner_id).run()
+    assert not at.exception and not at.chat_message
+
+
+def test_home_suggestion_opens_chat_once(app_env, monkeypatch):
+    from vergent import agent
+
+    calls = []
+
+    def fake_ask(prompt, learner_id, **kwargs):
+        calls.append((prompt, learner_id))
+        return agent.AgentResponse(answer="Test response", insufficient_evidence=False)
+
+    monkeypatch.setattr(agent, "ask", fake_ask)
+    at = run_page("Home.py")
+    learner = app_env.learners[1].learner_id
+    at.button(key="matching").click().run()
+    assert not at.exception and not calls
+    at.selectbox(key="home_learner").select(learner).run()
+    question = at.text_area[0].value
+    assert question and learner in question
+    edited = question + " Focus on communication."
+    at.text_area[0].input(edited)
+    next(button for button in at.button if button.label == "Ask AI").click().run()
+    assert not at.exception
+    assert calls == [(edited, learner)]
+    at.run()
+    assert calls == [(edited, learner)]
+
+
+def test_chat_suggestions_are_editable_and_followups_keep_context(app_env, monkeypatch):
+    from vergent import agent
+
+    calls = []
+
+    def fake_ask(prompt, learner_id, *, history):
+        calls.append((prompt, history))
+        return agent.AgentResponse(answer="First answer", insufficient_evidence=False)
+
+    monkeypatch.setattr(agent, "ask", fake_ask)
+    at = run_page("pages/4_Chat.py")
+    at.button(key="combined").click().run()
+    assert not at.exception and not calls
+    assert at.chat_input[0].proto.value == "Analyse progress and plan the next session."
+    at.chat_input[0].set_value("Review progress").run()
+    at.chat_input[0].set_value("Plan a session").run()
+    assert not at.exception
+    assert calls == [
+        ("Review progress", []),
+        ("Plan a session", [("Review progress", "First answer")]),
+    ]
+    assert len(at.chat_message) == 4

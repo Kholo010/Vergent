@@ -10,23 +10,35 @@ from components import (
     render_items,
     render_source,
     run_service,
+    section_heading,
     show_effects,
     show_warnings,
     sources_expander,
+    workspace_banner,
 )
 from vergent.services.matching import MatchingResult, Overlap, find_similar_learners
 
-st.title("Learner matching")
-st.caption(
-    "Ranks learners by hybrid search over their records, using the selected learner's "
-    "profile as the query. Overlap and intervention results are computed, not generated."
+workspace_banner(
+    "Learner matching",
+    "Learner insights",
+    "Compare learner profiles and explore how similar learners responded to interventions.",
+)
+section_heading(
+    "group", "Find similar learners", "Choose a learner and how many matches to review."
 )
 
 with st.form("matching"):
-    learner_id = learner_select("matching_learner")
-    limit = st.slider("Number of matches", 3, 8, 5)
-    explain = st.toggle("AI explanation (one OpenAI call per match)", value=True)
-    submitted = st.form_submit_button("Find similar learners", type="primary")
+    profile, quantity = st.columns(2, gap="medium")
+    with profile:
+        learner_id = learner_select("matching_learner")
+    limit = quantity.slider("Number of matches", 3, 8, 5)
+    with st.container(
+        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+    ):
+        explain = st.toggle("AI explanation", value=True, help="Uses one OpenAI call per match.")
+        submitted = st.form_submit_button(
+            "Find similar learners", type="primary", icon=":material/group:"
+        )
 
 if submitted and learner_id:
     run_service(
@@ -62,7 +74,7 @@ if result:
 
     explanations = {x.learner_id: x for x in result.narrative.matches} if result.narrative else {}
     for rank, match in enumerate(result.matches, start=1):
-        with st.container(border=True):
+        with st.container(key=f"result-match-{rank}"):
             st.markdown(f"### {rank}. {match.learner_id} :small[match score {match.score:.4f}]")
             st.markdown("**What they share** (computed)")
             st.markdown("  \n".join(overlap_lines(match.overlap)))

@@ -16,7 +16,7 @@ from psycopg import sql
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vergent.data.catalog import Diagnosis, HouseholdType, RecordType
-from vergent.models import LearnerId, NonEmptyStr
+from vergent.models import ChunkRow, LearnerId, NonEmptyStr
 
 
 def _yyyymmdd(day: date) -> int:
@@ -42,6 +42,19 @@ class SearchFilters(BaseModel):
         if overlap := set(self.learner_ids) & set(self.exclude_learner_ids):
             raise ValueError(f"learners both included and excluded: {sorted(overlap)}")
         return self
+
+    def matches(self, chunk: ChunkRow) -> bool:
+        """Recheck the authoritative row in case a vector's metadata is stale."""
+        return (
+            (not self.learner_ids or chunk.learner_id in self.learner_ids)
+            and chunk.learner_id not in self.exclude_learner_ids
+            and (not self.record_types or chunk.record_type in self.record_types)
+            and (not self.date_from or chunk.record_date >= self.date_from)
+            and (not self.date_to or chunk.record_date <= self.date_to)
+            and (not self.diagnoses or not set(self.diagnoses).isdisjoint(chunk.diagnoses))
+            and (not self.medications or not set(self.medications).isdisjoint(chunk.medications))
+            and (not self.household_type or chunk.household_type == self.household_type)
+        )
 
     def to_pinecone(self) -> dict[str, Any]:
         """Pinecone metadata filter. ``{}`` means no filtering."""

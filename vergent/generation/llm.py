@@ -19,28 +19,28 @@ class LLMClient(Protocol):
     def generate[T: BaseModel](self, output_cls: type[T], system: str, user: str) -> T: ...
 
 
+def chat_model(settings: Settings | None = None):
+    from langchain_openai import ChatOpenAI
+
+    settings = settings or get_settings()
+    return ChatOpenAI(
+        model=settings.llm_model,
+        temperature=settings.llm_temperature,
+        api_key=settings.require("openai_api_key"),
+        max_retries=settings.llm_max_retries,
+        timeout=60,
+    )
+
+
 class OpenAIClient:
-    """OpenAI chat model through LlamaIndex, returning a validated Pydantic object."""
+    """Structured generation for the standalone forms."""
 
     def __init__(self, settings: Settings | None = None) -> None:
-        from llama_index.llms.openai import OpenAI
-
-        settings = settings or get_settings()
-        self._llm = OpenAI(
-            model=settings.llm_model,
-            temperature=settings.llm_temperature,
-            api_key=settings.require("openai_api_key"),
-            max_retries=settings.llm_max_retries,
-        )
+        self._llm = chat_model(settings)
 
     def generate[T: BaseModel](self, output_cls: type[T], system: str, user: str) -> T:
-        from llama_index.core.llms import ChatMessage
-
-        response = self._llm.as_structured_llm(output_cls).chat(
-            [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)]
-        )
-        raw = response.raw
-        return raw if isinstance(raw, output_cls) else output_cls.model_validate(raw)
+        model = self._llm.with_structured_output(output_cls, method="function_calling")
+        return output_cls.model_validate(model.invoke([("system", system), ("human", user)]))
 
 
 @lru_cache(maxsize=1)

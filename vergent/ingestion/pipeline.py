@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from itertools import batched
 from typing import Any, Protocol
 
-from llama_index.core.node_parser import SentenceSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from vergent.config import Settings, get_settings
 from vergent.db import repositories as repo
@@ -21,7 +21,7 @@ BATCH_SIZE = 100
 
 
 class Embedder(Protocol):
-    def get_text_embedding_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]: ...
+    def embed_documents(self, texts: list[str], **kwargs: Any) -> list[list[float]]: ...
 
 
 class VectorIndex(Protocol):
@@ -36,8 +36,10 @@ def build_chunks(
     records: Sequence[IndexableRecord], settings: Settings | None = None
 ) -> list[ChunkRow]:
     settings = settings or get_settings()
-    splitter = SentenceSplitter(
-        chunk_size=settings.chunk_size, chunk_overlap=settings.chunk_overlap
+    splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+        encoding_name="o200k_base",
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
     )
     chunks: list[ChunkRow] = []
     for record in records:
@@ -91,7 +93,7 @@ def embed_and_upsert(
         index.delete(delete_all=True)
     done = 0
     for batch in batched(chunks, BATCH_SIZE):
-        vectors = embedder.get_text_embedding_batch([c.text for c in batch])
+        vectors = embedder.embed_documents([c.text for c in batch])
         if len(vectors) != len(batch):
             raise RuntimeError(f"expected {len(batch)} embeddings, got {len(vectors)}")
         index.upsert(
@@ -120,14 +122,14 @@ def ensure_index(pc: Any, settings: Settings) -> None:
 
 def index_pinecone(rebuild: bool = False, settings: Settings | None = None) -> int:
     """Embed all chunks from Postgres with OpenAI and upsert them into Pinecone."""
-    from llama_index.embeddings.openai import OpenAIEmbedding
+    from langchain_openai import OpenAIEmbeddings
     from pinecone import Pinecone
 
     settings = settings or get_settings()
-    embedder = OpenAIEmbedding(
+    embedder = OpenAIEmbeddings(
         model=settings.embed_model,
         api_key=settings.require("openai_api_key"),
-        embed_batch_size=BATCH_SIZE,
+        chunk_size=BATCH_SIZE,
         max_retries=settings.embed_max_retries,
     )
     pc = Pinecone(api_key=settings.require("pinecone_api_key"))
