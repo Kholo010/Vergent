@@ -72,6 +72,11 @@ def hybrid_search(
         )
         fused = [h for h in fused if h.chunk_id in chunks]
 
+    eligible = [h for h in fused if filters.matches(chunks[h.chunk_id])]
+    if len(eligible) != len(fused):
+        warnings.append("Excluded indexed records that no longer match the requested filters.")
+        fused = eligible
+
     learners = aggregate_by_learner(
         fused, {cid: c.learner_id for cid, c in chunks.items()}, settings.learner_top_chunks
     )

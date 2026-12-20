@@ -7,15 +7,19 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "altair>=6.4.0",
     "faker>=40.83.0",
-    "llama-index-core>=0.14.26",
-    "llama-index-embeddings-openai>=0.8.0",
-    "llama-index-llms-openai>=0.9.1",
+    "langchain>=1,<2",
+    "langchain-core>=1,<2",
+    "langchain-openai>=1,<2",
+    "langchain-text-splitters>=1,<2",
+    "numpy>=2.5.5",
+    "openai>=3.73.0",
     "pandas>=3.1.2",
     "pinecone>=11.0.0",
     "psycopg[binary,pool]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "streamlit>=1.68.0",
+    "tiktoken>=0.14.0",
 ]
 
 [build-system]
@@ -28,6 +32,7 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
     "ty>=1.5.0",

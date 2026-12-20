@@ -175,24 +175,32 @@ CHUNK_COLUMNS = sql.SQL(
 def keyword_search(
     query: str, where: sql.Composable, params: dict[str, Any], limit: int
 ) -> list[str]:
-    """Full-text search over chunks; returns chunk ids, best first.
+    """BM25 over the filtered corpus, using PostgreSQL's English stems and positions.
 
-    Query terms are OR-ed (stemmed lexemes from ``plainto_tsquery``), so long natural-language
-    queries such as a learner profile still match; ``ts_rank_cd`` rewards chunks that cover
-    more of the terms. ``where`` is a filter expression from ``SearchFilters.to_sql()``.
+    Each unique query term contributes once. The length normalisation uses b=0.75,
+    saturation uses k1=1.2 and the IDF has a positive log1p offset.
     """
     if not query.strip():
         return []
     stmt = sql.SQL(
-        """WITH q AS (
-               SELECT replace(plainto_tsquery('english', %(q_text)s)::text, '&', '|')::tsquery
-                      AS tsq
+        """WITH corpus AS MATERIALIZED (
+               SELECT chunk_id, tsv,
+                      (SELECT sum(cardinality(positions)) FROM unnest(tsv)) AS dl
+               FROM chunks WHERE {where}
+           ), stats AS (
+               SELECT count(*) AS n, avg(dl) AS avgdl FROM corpus
+           ), terms AS (
+               SELECT chunk_id, dl, lexeme, cardinality(positions) AS tf,
+                      count(*) OVER (PARTITION BY lexeme) AS df
+               FROM corpus CROSS JOIN LATERAL unnest(tsv)
+               WHERE lexeme = ANY(tsvector_to_array(to_tsvector('english', %(q_text)s)))
            )
-           SELECT c.chunk_id
-             FROM chunks c, q
-            WHERE c.tsv @@ q.tsq AND ({where})
-            ORDER BY ts_rank_cd(c.tsv, q.tsq) DESC, c.chunk_id
-            LIMIT %(q_limit)s"""
+           SELECT chunk_id FROM terms CROSS JOIN stats
+           GROUP BY chunk_id
+           ORDER BY sum(ln(1 + (n - df + 0.5) / (df + 0.5)) *
+                        tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * dl / avgdl))) DESC,
+                    chunk_id
+           LIMIT %(q_limit)s"""
     ).format(where=where)
     with get_conn() as conn:
         rows = conn.execute(stmt, {**params, "q_text": query, "q_limit": limit}).fetchall()

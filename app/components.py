@@ -1,6 +1,9 @@
 """Shared Streamlit rendering. Pages hold inputs and layout only; logic lives in `vergent`."""
 
+from base64 import b64encode
 from collections.abc import Callable, Sequence
+from html import escape
+from itertools import batched
 from pathlib import Path
 from typing import Any, cast
 
@@ -47,9 +50,97 @@ def page_setup(title: str, icon: str) -> None:
     st.html(Path(__file__).with_name("style.css"))
 
 
+BRAIN = """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"
+     fill="none" stroke="currentColor" stroke-width="3.2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M32 14C32 4 18 3 17 14Q6 14 9 26C0 32 5 45 13 45
+             C12 54 22 55 23 53C25 61 32 58 32 51Z
+             M32 14C32 4 46 3 47 14Q58 14 55 26C64 32 59 45 51 45
+             C52 54 42 55 41 53C39 61 32 58 32 51Z"/>
+    <path d="M17 14Q16 21 21 22M9 26Q16 25 17 32M13 45Q13 38 21 39
+             M23 53Q20 47 26 45M32 34Q23 34 25 27M47 14Q48 21 43 22
+             M55 26Q48 25 47 32M51 45Q51 38 43 39M41 53Q44 47 38 45M32 34Q41 34 39 27"/>
+</svg>
+"""
+
+
+def brain_icon(colour: str) -> str:
+    svg = BRAIN.replace("currentColor", colour)
+    encoded = b64encode(svg.encode()).decode()
+    return f'<img alt="" width="100%" src="data:image/svg+xml;base64,{encoded}">'
+
+
+def workspace_banner(title: str, eyebrow: str, description: str) -> None:
+    st.html(f"""
+        <div class="workspace-title">Your workspace<span aria-label="Therapist">T</span></div>
+        <section class="welcome">
+            <span>{escape(eyebrow)}</span>
+            <h1>{escape(title)}</h1>
+            <p>{escape(description)}</p>
+            <div class="hero-brain">{brain_icon("#FFFFFF")}</div>
+        </section>
+    """)
+
+
+def section_heading(icon: str, title: str, hint: str) -> None:
+    with st.container(
+        key=f"section-{icon}", horizontal=True, wrap=False, vertical_alignment="center"
+    ):
+        st.markdown(f":material/{icon}:")
+        st.html(f"<h2>{escape(title)}</h2><p>{escape(hint)}</p>")
+
+
+def suggestions(learner: str, on_select: Callable[[str], None]) -> None:
+    cards = [
+        (
+            "matching",
+            "group",
+            "Learner matching",
+            f"Find learners similar to {learner}.",
+            "Explore matches",
+        ),
+        (
+            "planning",
+            "calendar_today",
+            "Session planning",
+            f"Plan a 30-minute therapy session for {learner}.",
+            "Plan a session",
+        ),
+        (
+            "progress",
+            "trending_up",
+            "Progress analysis",
+            f"Summarise {learner}’s progress.",
+            "Analyse progress",
+        ),
+        (
+            "combined",
+            "auto_awesome",
+            "Combined insights",
+            "Analyse progress and plan the next session.",
+            "Explore insights",
+        ),
+    ]
+    with st.container(key="suggestions"):
+        st.html("<h2>Try asking</h2>")
+        for row in batched(cards, 2):
+            for col, card in zip(st.columns(2, gap="medium"), row, strict=True):
+                key, icon, title, prompt, action = card
+                col.button(
+                    f"**{title}**  \n{prompt}  \n**{action} →**",
+                    icon=f":material/{icon}:",
+                    key=key,
+                    wrap=True,
+                    width="stretch",
+                    on_click=on_select,
+                    args=(prompt,),
+                )
+
+
 def footer() -> None:
-    st.divider()
-    st.caption(DISCLAIMER)
+    with st.container(key="review"):
+        st.markdown(f":material/info: &nbsp; {DISCLAIMER}")
 
 
 # --- Learner selection -----------------------------------------------------------------------

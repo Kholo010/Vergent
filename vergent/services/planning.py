@@ -12,9 +12,9 @@ from vergent.generation.llm import LLMClient, generate_cited
 from vergent.generation.prompts import SESSION_PLAN
 from vergent.generation.schemas import SessionPlan
 from vergent.models import SearchResult
-from vergent.retrieval.filters import SearchFilters
 from vergent.retrieval.hybrid import hybrid_search
 from vergent.services.progress import effect_text, intervention_effects
+from vergent.services.rag import retrieve
 
 
 class SessionPlanResult(BaseModel):
@@ -32,6 +32,7 @@ def plan_session(
     goal: str,
     *,
     as_of: date | None = None,
+    draft: bool = True,
     search: Callable[..., SearchResult] = hybrid_search,
     llm: LLMClient | None = None,
 ) -> SessionPlanResult:
@@ -49,9 +50,18 @@ def plan_session(
     for effect in intervention_effects(measures, profile.interventions):
         builder.add_statistic(f"Intervention: {effect.name}", effect_text(effect), learner_id)
 
-    result = search(goal, SearchFilters(learner_ids=[learner_id], date_to=as_of))
+    result = retrieve(goal, learner_id, date_to=as_of, search=search)
     builder.add_evidence(result.chunks)
     context = builder.build()
+
+    if not draft:
+        return SessionPlanResult(
+            learner_id=learner_id,
+            goal=goal,
+            plan=None,
+            sources=context.sources,
+            warnings=result.warnings,
+        )
 
     generated = generate_cited(
         SessionPlan,

@@ -112,7 +112,7 @@ def test_stale_index_ids_are_dropped_with_warning() -> None:
 
 
 class FakeEmbedder:
-    def get_query_embedding(self, query: str) -> list[float]:
+    def embed_query(self, query: str) -> list[float]:
         return [0.5, 0.5]
 
 
@@ -152,3 +152,14 @@ def test_semantic_search_omits_empty_filter_and_skips_blank_query() -> None:
     semantic_search("q", SearchFilters(), 3, embedder=FakeEmbedder(), index=index)
     assert "filter" not in index.kwargs
     assert semantic_search("  ", SearchFilters(), 3, embedder=FakeEmbedder(), index=index) == []
+
+
+def test_stale_vector_metadata_cannot_bypass_scope() -> None:
+    result = hybrid.hybrid_search(
+        "focus",
+        SearchFilters(learner_ids=["L-001"]),
+        sources={"semantic": source(["rec3-c0", "rec1-c0"]), "keyword": source(["rec1-c0"])},
+    )
+    assert [hit.chunk.chunk_id for hit in result.chunks] == ["rec1-c0"]
+    assert [match.learner_id for match in result.learners] == ["L-001"]
+    assert result.warnings

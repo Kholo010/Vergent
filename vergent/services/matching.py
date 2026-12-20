@@ -19,11 +19,9 @@ from vergent.generation.llm import LLMClient, generate_cited
 from vergent.generation.prompts import MATCHING
 from vergent.generation.schemas import MatchExplanation, MatchingNarrative
 from vergent.models import LearnerProfile, SearchResult
-from vergent.retrieval.filters import SearchFilters
 from vergent.retrieval.hybrid import hybrid_search
 from vergent.services.progress import InterventionEffect, effect_text, intervention_effects
-
-CANDIDATES_PER_SOURCE = 60  # wide net: matching ranks learners, not individual chunks
+from vergent.services.rag import retrieve
 
 
 class _Model(BaseModel):
@@ -173,11 +171,8 @@ def find_similar_learners(
     as_of = as_of or date.today()
     target = repo.get_profile(learner_id)
 
-    result = search(
-        profile_query(target, as_of),
-        SearchFilters(exclude_learner_ids=[learner_id]),
-        top_k=CANDIDATES_PER_SOURCE,
-        top_n=CANDIDATES_PER_SOURCE * 2,  # keep every fused chunk to pick evidence per learner
+    result = retrieve(
+        profile_query(target, as_of), learner_id, date_to=as_of, peers=True, search=search
     )
     warnings = list(result.warnings)
     top = result.learners[:limit]

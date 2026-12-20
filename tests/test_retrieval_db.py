@@ -99,3 +99,11 @@ def test_keyword_search_handles_long_and_empty_queries(seeded: RawSeed) -> None:
     assert keyword_search(profile, SearchFilters(), top_k=5)  # OR semantics: long text matches
     assert keyword_search("the and of", SearchFilters(), top_k=5) == []  # stopwords only
     assert keyword_search("   ", SearchFilters(), top_k=5) == []
+
+
+def test_bm25_prefers_rare_discriminative_terms(seeded: RawSeed) -> None:
+    """An exact assessment title should outrank notes containing only the common term."""
+    hits = keyword_search("session quarterly assessment", SearchFilters(), top_k=5)
+    rows = repo.fetch_chunks_by_ids(hits)
+    assert len(hits) == 5
+    assert all("quarterly assessment" in rows[key].text.lower() for key in hits)

@@ -10,25 +10,38 @@ from components import (
     learner_select,
     render_items,
     run_service,
+    section_heading,
     show_warnings,
     sources_expander,
+    workspace_banner,
 )
 from vergent.services.planning import SessionPlanResult, plan_session
 
-st.title("Session planner")
-st.caption(
-    "Retrieves this learner's records relevant to your goal and drafts a plan. Every item "
-    "cites the profile (P), statistics (M) or records (S) it is based on."
+workspace_banner(
+    "Session planner",
+    "Personalised therapy",
+    "Turn a session goal into activities and accommodations grounded in the learner’s records.",
+)
+section_heading(
+    "calendar_today", "Session details", "Choose a learner, set a date and describe your goal."
 )
 
 with st.form("planner"):
-    learner_id = learner_select("planner_learner")
+    profile, schedule = st.columns(2, gap="medium")
+    with profile:
+        learner_id = learner_select("planner_learner")
+    as_of = schedule.date_input("Plan as of", value=date.today(), max_value=date.today())
     goal = st.text_area(
         "Goal for the next session",
         placeholder="e.g. improve reading fluency while keeping them regulated during transitions",
     )
-    as_of = st.date_input("Plan as of", value=date.today(), max_value=date.today())
-    submitted = st.form_submit_button("Draft session plan", type="primary")
+    with st.container(
+        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+    ):
+        st.markdown(":material/auto_awesome: &nbsp; Includes supporting sources")
+        submitted = st.form_submit_button(
+            "Draft session plan", type="primary", icon=":material/edit_calendar:"
+        )
 
 if submitted and learner_id:
     if not goal.strip():
@@ -61,8 +74,9 @@ if result:
             ("Accommodations", plan.accommodations),
             ("Rationale", [plan.rationale]),
         ]:
-            st.markdown(f"#### {heading}")
-            render_items(items, result.sources)
+            with st.container(key=f"result-plan-{heading}"):
+                st.markdown(f"#### {heading}")
+                render_items(items, result.sources)
     sources_expander(result.sources)
 
 footer()

@@ -52,7 +52,7 @@ class FakeEmbedder:
     def __init__(self) -> None:
         self.calls: list[int] = []
 
-    def get_text_embedding_batch(self, texts: list[str], **_: Any) -> list[list[float]]:
+    def embed_documents(self, texts: list[str], **_: Any) -> list[list[float]]:
         self.calls.append(len(texts))
         return [[float(len(t))] for t in texts]
 
@@ -94,7 +94,7 @@ def test_embed_and_upsert_rebuild_deletes_first(chunks: list[ChunkRow]) -> None:
 
 def test_embedding_count_mismatch_raises(chunks: list[ChunkRow]) -> None:
     class ShortEmbedder(FakeEmbedder):
-        def get_text_embedding_batch(self, texts: list[str], **_: Any) -> list[list[float]]:
+        def embed_documents(self, texts: list[str], **_: Any) -> list[list[float]]:
             return [[0.0]]
 
     with pytest.raises(RuntimeError, match="expected"):
@@ -144,7 +144,7 @@ def test_embedder_uses_configured_retries(monkeypatch: pytest.MonkeyPatch) -> No
         captured.update(kwargs)
         raise StopHere
 
-    monkeypatch.setattr("llama_index.embeddings.openai.OpenAIEmbedding", fake_embedding)
+    monkeypatch.setattr("langchain_openai.OpenAIEmbeddings", fake_embedding)
     settings = Settings(_env_file=None, openai_api_key="sk-test", embed_max_retries=1)
     with pytest.raises(StopHere):
         pipeline.index_pinecone(settings=settings)

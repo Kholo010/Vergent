@@ -20,8 +20,8 @@ from vergent.generation.llm import LLMClient, generate_cited
 from vergent.generation.prompts import PROGRESS
 from vergent.generation.schemas import ProgressNarrative
 from vergent.models import Intervention, ProgressMeasure, SearchResult
-from vergent.retrieval.filters import SearchFilters
 from vergent.retrieval.hybrid import hybrid_search
+from vergent.services.rag import retrieve
 
 # A before/during difference smaller than this (on a 0-100 scale) is treated as noise.
 EFFECT_THRESHOLD = 5.0
@@ -181,6 +181,7 @@ def analyse_progress(
     date_to: date | None = None,
     as_of: date | None = None,
     explain: bool = True,
+    retrieve_evidence: bool = False,
     search: Callable[..., SearchResult] = hybrid_search,
     llm: LLMClient | None = None,
 ) -> ProgressResult:
@@ -205,12 +206,15 @@ def analyse_progress(
         builder.add_statistic(f"Intervention: {e.name}", effect_text(e), learner_id)
 
     narrative = None
-    if explain:
+    if explain or retrieve_evidence:
         terms = {m.measure for m in measures} | {i.name for i in interventions}
         query = f"progress and development in {', '.join(sorted(terms)) or 'all areas'}"
-        result = search(
+        result = retrieve(
             query,
-            SearchFilters(learner_ids=[learner_id], date_from=date_from, date_to=date_to),
+            learner_id,
+            date_from=date_from,
+            date_to=date_to or as_of,
+            search=search,
         )
         warnings.extend(result.warnings)
         builder.add_evidence(result.chunks)
