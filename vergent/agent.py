@@ -33,6 +33,7 @@ from vergent.retrieval.hybrid import RetrievalError
 from vergent.services import matching, planning, progress
 
 ToolName = Literal["match_learners", "analyse_progress", "plan_session"]
+SourceObserver = Callable[[Source, ToolName | None], None]
 MAX_TOOLS = 3
 NO_EVIDENCE = "There is insufficient verified evidence to answer this request."
 
@@ -82,6 +83,8 @@ class Draft(BaseModel):
 
 class AgentResponse(BaseModel):
     answer: str = NO_EVIDENCE
+    claims: list[Claim] = Field(default_factory=list, exclude=True)
+    failed: bool = Field(default=False, exclude=True)
     citations: list[Source] = Field(default_factory=list)
     tools_executed: list[ToolName] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
@@ -93,13 +96,19 @@ class SessionFocusRequired(Exception):
 
 
 class Turn:
-    def __init__(self, learner_id: str):
+    def __init__(self, learner_id: str, observe: SourceObserver | None = None):
+        self.observe = observe
         self.learner_id = TypeAdapter(LearnerId).validate_python(learner_id)
         self.today = date.today()
         self.progress_note = ""
         self.sources: dict[str, Source] = {}
         self.tools_executed: list[ToolName] = []
         self.limitations: list[str] = []
+
+    def register(self, source: Source, tool_name: ToolName | None = None) -> None:
+        self.sources[source.label] = source
+        if self.observe:
+            self.observe(source, tool_name)
 
     def learner_context(self) -> HumanMessage:
         """Provide the selected profile as evidence, separate from trusted instructions."""
@@ -111,7 +120,7 @@ class Turn:
             title=f"Profile of {self.learner_id}",
             text=profile_text(profile, self.today),
         )
-        self.sources[source.label] = source
+        self.register(source)
         return HumanMessage(name="learner_context", content=f"[P1] {source.title}\n{source.text}")
 
     def evidence(self, name: ToolName, sources: dict[str, Source], warnings: list[str]) -> str:
@@ -133,7 +142,7 @@ class Turn:
                 continue
             # Services restart P1/M1/S1 locally. Assign unique labels across this turn.
             label = f"{source.label[0]}{len(self.sources) + 1}"
-            self.sources[label] = source.model_copy(update={"label": label})
+            self.register(source.model_copy(update={"label": label}), name)
             blocks.append(f"[{label}] {source.title}\n{source.text}")
         return "\n\n".join(blocks)
 
@@ -214,6 +223,7 @@ class Turn:
         """Only render claims fully attributed to the current turn. Never trust model tool logs."""
         if draft is None:
             return AgentResponse(
+                failed=True,
                 answer="I couldn’t complete this request. Check the details below.",
                 tools_executed=self.tools_executed,
                 limitations=list(dict.fromkeys(self.limitations)),
@@ -225,6 +235,7 @@ class Turn:
                 tools_executed=self.tools_executed,
                 limitations=list(dict.fromkeys(self.limitations)),
             )
+        accepted: list[Claim] = []
         lines: list[str] = []
         cited: dict[str, Source] = {}
         if not draft.insufficient_evidence:
@@ -241,6 +252,7 @@ class Turn:
                     self.limitations.append("Omitted a claim with missing or invalid citations.")
                     continue
                 cited.update({label: self.sources[label] for label in labels})
+                accepted.append(Claim(text=text, citations=labels))
                 lines.append(f"{text} [{', '.join(labels)}]")
         if not lines and self.sources and draft.insufficient_evidence:
             self.limitations.append("The model found the retrieved sources insufficient.")
@@ -249,6 +261,7 @@ class Turn:
             answer = f"{self.progress_note}\n\n{answer}"
         return AgentResponse(
             answer=answer,
+            claims=accepted,
             citations=list(cited.values()),
             tools_executed=self.tools_executed,
             limitations=list(dict.fromkeys(self.limitations)),
@@ -262,9 +275,10 @@ def ask(
     *,
     history: Sequence[tuple[str, str]] = (),
     model: BaseChatModel | None = None,
+    observe: SourceObserver | None = None,
 ) -> AgentResponse:
     """Accept recent conversational context, never previous evidence or tool messages."""
-    turn = Turn(learner_id)
+    turn = Turn(learner_id, observe)
     if not prompt.strip() or len(prompt) > 2000:
         return AgentResponse(limitations=["Enter a question of up to 2,000 characters."])
     if set(re.findall(r"\bL-\d{3}\b", prompt.upper())) - {learner_id}:
