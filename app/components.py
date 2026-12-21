@@ -1,5 +1,6 @@
 """Shared Streamlit rendering. Pages hold inputs and layout only; logic lives in `vergent`."""
 
+import re
 from base64 import b64encode
 from collections.abc import Callable, Sequence
 from html import escape
@@ -183,10 +184,6 @@ def show_warnings(warnings: Sequence[str]) -> None:
 # --- Citations -------------------------------------------------------------------------------
 
 
-def _badges(labels: Sequence[str]) -> str:
-    return " ".join(f":gray-badge[{label}]" for label in labels)
-
-
 def render_source(source: Source) -> None:
     if source.kind == "evidence":
         ranks = (
@@ -200,25 +197,50 @@ def render_source(source: Source) -> None:
     else:
         st.markdown(f"**{source.label}** · {source.title}")
     st.text(source.text)
+    if source.chunk_id:
+        st.caption(source.chunk_id)
+
+
+def citation_links(labels: Sequence[str], sources: dict[str, Source]) -> None:
+    """Each label opens the exact source supplied with this result, without a rerun."""
+    with st.container(horizontal=True, gap="xsmall", vertical_alignment="center"):
+        for label in dict.fromkeys(labels):
+            if source := sources.get(label):
+                with st.popover(label, icon=":material/description:"):
+                    render_source(source)
+
+
+# Turn.finish appends a bracketed label group to each validated claim.
+_CITATIONS = re.compile(r" \[([PMS]\d+(?:, [PMS]\d+)*)\](?:\n\n|$)")
+
+
+def render_answer(answer: str, citations: Sequence[Source]) -> None:
+    """Keep chat text literal and resolve labels within this response only."""
+    sources = {source.label: source for source in citations}
+    start = 0
+    for match in _CITATIONS.finditer(answer):
+        st.text(answer[start : match.start()])
+        labels = match[1].split(", ")
+        if all(label in sources for label in labels):
+            citation_links(labels, sources)
+        else:
+            st.caption("Source unavailable")
+        start = match.end()
+    if start < len(answer):
+        st.text(answer[start:])
 
 
 def render_items(items: Sequence[CitedItem], sources: dict[str, Source]) -> None:
-    """Claims with citation badges, then one expander with the sources this section cites."""
+    """Show source controls directly beneath each supported claim."""
     if not items:
         st.caption("None.")
         return
-    lines = []
     for item in items:
-        if item.supported:
-            lines.append(f"- {item.text} {_badges(item.citations)}")
+        if item.supported and item.citations and all(c in sources for c in item.citations):
+            st.markdown(f"- {item.text}")
+            citation_links(item.citations, sources)
         else:
-            lines.append(f"- {item.text} :orange-badge[⚠ unsupported: no valid citation]")
-    st.markdown("\n".join(lines))
-    cited = list(dict.fromkeys(c for item in items for c in item.citations if c in sources))
-    if cited:
-        with st.expander(f"Sources: {', '.join(cited)}"):
-            for label in cited:
-                render_source(sources[label])
+            st.markdown(f"- {item.text} :orange-badge[⚠ unsupported: no valid citation]")
 
 
 def sources_expander(sources: dict[str, Source], title: str = "All context sources") -> None:

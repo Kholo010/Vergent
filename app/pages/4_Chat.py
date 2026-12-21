@@ -6,6 +6,7 @@ import streamlit as st
 from components import (
     footer,
     learner_select,
+    render_answer,
     render_source,
     section_heading,
     suggestions,
@@ -47,7 +48,7 @@ def render(question: str, response: AgentResponse) -> None:
     with st.chat_message("user", avatar=":material/person:"):
         st.text(question)
     with st.chat_message("assistant", avatar=":material/auto_awesome:"):
-        st.text(response.answer)
+        render_answer(response.answer, response.citations)
         if response.tools_executed:
             st.caption("Tools used · " + " · ".join(response.tools_executed))
         for limitation in response.limitations:
@@ -56,8 +57,6 @@ def render(question: str, response: AgentResponse) -> None:
             with st.expander(f"Verified sources ({len(response.citations)})"):
                 for source in response.citations:
                     render_source(source)
-                    if source.chunk_id:
-                        st.caption(source.chunk_id)
 
 
 def fill_prompt(prompt: str) -> None:

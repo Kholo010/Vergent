@@ -270,3 +270,27 @@ div[class*="st-key-section-"] {
     [data-testid="stForm"], .st-key-chat-controls, [class*="st-key-result-"] { padding: 1rem; }
     [class*="st-key-section-"] p { font-size: .98rem; }
 }
+
+/* Source labels stay close to their claims and open without leaving the page. */
+[data-testid="stPopoverButton"] {
+    background: #D5EDEE;
+    color: #155F65;
+    border: 1px solid #80BDBB;
+    border-radius: .75rem;
+    min-height: 2rem;
+    padding: .2rem .55rem;
+}
+[data-testid="stPopoverButton"] p { font-weight: 650; }
+[data-testid="stPopoverButton"]:is(:hover, [aria-expanded="true"]) {
+    background: #267D83;
+    color: #FFFFFF;
+}
+[data-testid="stPopoverButton"]:focus-visible {
+    outline: 3px solid #16585E;
+    outline-offset: 2px;
+}
+[data-testid="stPopoverBody"] [data-testid="stText"] {
+    font-family: inherit;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}

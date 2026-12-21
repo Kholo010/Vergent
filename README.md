@@ -103,13 +103,14 @@ Without API keys the app still runs: search falls back to keyword-only, and page
 
 Open **Ask Vergent** from Home or the sidebar, select one synthetic learner and enter a question. Try these prompts in sequence.
 
+- “What languages does this learner speak at home, and how do they communicate?”
 - “Which two learners have similar support needs?”
 - “How did regulation change from March through August 2026?”
 - “Review that progress and plan a session for calmer transitions.”
 
-The [LangChain agent](https://docs.langchain.com/oss/python/langchain/agents) chooses from `match_learners`, `analyse_progress` and `plan_session`. It can combine all three in a turn. The answer shows the tools that ran, limitations and expandable sources. Claims with unknown or missing citations are withheld. Inspect the linked evidence before acting.
+The [LangChain agent](https://docs.langchain.com/oss/python/langchain/agents) chooses from `match_learners`, `analyse_progress` and `plan_session`. It can combine all three in a turn. For a session plan, give a goal or therapy type. If you leave both out, the assistant asks a follow-up question. You can reply with just “speech therapy” or “practise turn-taking”. The answer shows the tools that ran, limitations and expandable sources. Claims with unknown or missing citations are withheld. Inspect the linked evidence before acting.
 
-Chat requires `OPENAI_API_KEY` and a model supporting tool calls and native structured output. Pinecone is optional for BM25-only retrieval. Chat sends your question, recent conversation and selected evidence to OpenAI. Use synthetic data only. Switch learners or choose **Clear chat** to reset the conversation. The original three forms remain available.
+Chat requires `OPENAI_API_KEY` and a model supporting tool calls and native structured output. Pinecone is optional for BM25-only retrieval. Chat sends your question, recent conversation, the selected learner’s redacted profile and any retrieved evidence to OpenAI. Select `P1` beneath an answer to inspect the profile used for that turn. Use synthetic data only. Switch learners or choose **Clear chat** to reset the conversation. The original three forms remain available.
 
 ### Updating an existing installation
 

@@ -193,7 +193,10 @@ def keyword_search(
                SELECT chunk_id, dl, lexeme, cardinality(positions) AS tf,
                       count(*) OVER (PARTITION BY lexeme) AS df
                FROM corpus CROSS JOIN LATERAL unnest(tsv)
-               WHERE lexeme = ANY(tsvector_to_array(to_tsvector('english', %(q_text)s)))
+               -- Compute query terms once even when PostgreSQL uses a generic plan.
+               WHERE lexeme = ANY((
+                   SELECT tsvector_to_array(to_tsvector('english', %(q_text)s))
+               )::text[])
            )
            SELECT chunk_id FROM terms CROSS JOIN stats
            GROUP BY chunk_id

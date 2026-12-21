@@ -1,5 +1,6 @@
 """Use case: personalised therapy session planning."""
 
+import re
 from collections.abc import Callable
 from datetime import date
 
@@ -15,6 +16,49 @@ from vergent.models import SearchResult
 from vergent.retrieval.hybrid import hybrid_search
 from vergent.services.progress import effect_text, intervention_effects
 from vergent.services.rag import retrieve
+
+FOCUS_QUESTION = (
+    "What goal would you like to work on, or what type of therapy should the session cover? "
+    "For example, you could say “practise turn-taking”, “speech therapy” or “occupational therapy”."
+)
+
+
+_GENERIC_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "for",
+        "my",
+        "this",
+        "next",
+        "therapy",
+        "session",
+        "plan",
+        "learner",
+        "l",
+        "minutes",
+        "minute",
+        "min",
+        "mins",
+        "hour",
+        "hours",
+        "hr",
+        "today",
+        "tomorrow",
+        "general",
+        "unspecified",
+        "none",
+        "any",
+        "goal",
+        "please",
+    ]
+)
+
+
+def has_session_focus(text: str) -> bool:
+    """Exclude generic session wording, learner IDs and durations without limiting disciplines."""
+    return any(word not in _GENERIC_WORDS for word in re.findall(r"[^\W\d_]+", text.casefold()))
 
 
 class SessionPlanResult(BaseModel):
