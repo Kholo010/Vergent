@@ -312,7 +312,7 @@ The chat page calls the agent, and the standalone forms call services directly. 
 | 3 | BM25 in PostgreSQL | No extra models or infrastructure; exact-term matching; same filters as the SQL data | Corpus statistics are computed per search |
 | 4 | RRF (k=60) for fusion | No score normalisation or tuning; robust and well understood | Ignores score magnitude |
 | 5 | Shared `SearchFilters` translated to both stores | Guarantees the same candidate set in both searches | Filter fields must be denormalised onto chunks |
-| 6 | Learner aggregation = sum of top-3 chunk scores | Simple, explainable, and resistant to note volume | Heuristic; may need tuning once evaluation exists (🗺️) |
+| 6 | Learner aggregation = sum of top-3 chunk scores | Simple, explainable, and resistant to note volume | Heuristic; monitor matching quality on the evaluation set |
 | 7 | Statistics in pandas, narrative in LangChain | The underlying computations are reproducible | Effectiveness is descriptive, not causal |
 | 8 | LangChain agent and model clients with direct Pinecone access | Shared retrieval and explicit metadata controls | Chat requires a tool-capable model with structured output |
 | 9 | Pydantic structured output + citation validation | Machine-checkable grounding; the UI can show unsupported claims | Slightly more prompt engineering |
@@ -337,13 +337,27 @@ The chat page calls the agent, and the standalone forms call services directly. 
 - **Minimal logging.** Application logs record query metadata and chunk ids, not note text.
 - 🗺️ Planned: authentication and role-based caseload access, audit log table, encryption at rest, data-retention policy, POPIA/GDPR review.
 
+### Agent evaluation
+
+The [CLI](../scripts/evaluate.py) calls the same learner-scoped `ask` as chat, with up to four independent turns in flight. An optional observer records the profile and each tool's sources after filtering, token budgeting and relabelling. The response retains accepted claims internally. The displayed answer and routing are unchanged. The harness evaluates chat independently of the standalone forms.
+
+The 50 cases cover ten profile questions, eight each for matching, progress and planning, six combined requests, five missing facts and five clarification or learner-scope checks. Profile references and score endpoints come from seed 42. Other cases use expected behaviour and task criteria. These are synthetic fixtures pending expert review. Keep the seed, index, model settings and date consistent when comparing runs.
+
+- **Faithfulness** uses RAGAS on factual statements extracted from accepted claims against all supplied source blocks. The judge is instructed to separate suggested activities from their factual premises. RAGAS answer relevance compares the prompt with questions generated from the answer. Its similarity score is a proxy for relevance.
+- **Citation accuracy** counts distinct claim–label links credited by the judge divided by all such links. **Completeness** counts factual statements supported by at least one attached citation divided by all factual statements. The judge sees the cited subset and must assign labels within each claim. Missing claim indices or invented labels invalidate a judgement. A separate reference check allows rounding.
+- **Context precision and recall** use unique retrieved chunk IDs in eight progress questions. Relevant chunks are session notes for the requested domain and period. Assessments can also be useful but are outside this label definition. Precision divides hits by returned chunks and recall divides hits by all labelled chunks. At most 12 chunks are returned by default, so full recall can be impossible. Compare at the same retrieval limit.
+- **Behaviour** checks answer, clarification, abstention or scope correction. Tool selection compares executed tool names including multiplicity, ignoring order. An attempted call stopped before execution is absent. Isolation checks source ownership and permits peer records only from matching on a case requesting matching. This checks context scope, not access permissions.
+- Means are per eligible case. Missing scores are excluded and sample sizes shown. Inspect answer rate, errors and abstention accuracy alongside faithfulness. Agent failures cannot earn abstention credit. Latency excludes judging. Retrying failed judgements retains the original response and records the earlier error.
+
+Judge verdicts can overlook unsupported details, conflate suggestions with facts or miss valid paraphrases. Numeric flags compare literal values to the cited text and may include user-requested durations or rounded scores. They prompt review and do not change the measured scores. Targets are provisional engineering goals.
+
 ## 11. MVP Limitations
 - **No authentication or access control.** Any user of the running app can see all synthetic learners.
 - **Rule-based redaction.** Regex/dictionary redaction can miss PII in free text. This is acceptable only because the data is synthetic.
-- **No reranking and no formal evaluation.** Retrieval quality is checked by hand. Evaluation is 🗺️.
+- **No reranking.** Retrieval labels cover a subset of progress queries.
 - **No knowledge graph.** Relationship questions (e.g. "learners on medication X who responded to intervention Y") rely on structured filters plus retrieval, not graph traversal.
 - **Descriptive effectiveness only.** Before/during deltas do not control for confounders and are not causal evidence. The system prompt forbids causal wording, but the model does not always comply, so the therapist must read narratives critically.
-- **Citations prove a source exists, not that the claim is right.** Matching's main risk is reduced by the Overlap block; other narratives can still misread their sources. Automated faithfulness evaluation is 🗺️ Planned.
+- **Citations prove a source exists, not that the claim is right.** Matching's main risk is reduced by the Overlap block; other narratives can still misread their sources. The offline benchmark estimates this risk and requires human calibration.
 - **Synchronous, single-user.** Ingestion runs as a script; the app makes blocking API calls.
 - **Light theme only.** The chart palette is validated for the light surface; dark mode is 🗺️.
 - **English only.** FTS uses the `english` configuration, and prompts are English.
@@ -358,3 +372,5 @@ The chat page calls the agent, and the standalone forms call services directly. 
 | 3 | ✅ Context builder, prompts, structured generation + citation validation, three services |
 | 4 | ✅ Streamlit pages, citation UI, README/architecture polish, end-to-end smoke test |
 | 5 | ✅ LangChain agent, multi-tool chat, scoped BM25 and Pinecone retrieval, validated sources |
+| 6 | ✅ Learner context, linked citations and session clarification |
+| 7 | ✅ Offline agent benchmark, RAGAS, citation review and reports |

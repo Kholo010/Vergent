@@ -1,0 +1,348 @@
+{
+  "run": {
+    "started": "2026-12-21T09:51:21.933566+00:00",
+    "agent": "gpt-4o-mini",
+    "judge": "gpt-4.1-mini",
+    "embedding": "text-embedding-3-small",
+    "cases": [
+      "profile_01",
+      "profile_02",
+      "profile_03",
+      "profile_04",
+      "profile_05",
+      "profile_06",
+      "profile_07",
+      "profile_08",
+      "profile_09",
+      "profile_10",
+      "matching_01",
+      "matching_02",
+      "matching_03",
+      "matching_04",
+      "matching_05",
+      "matching_06",
+      "matching_07",
+      "matching_08",
+      "progress_01",
+      "progress_02",
+      "progress_03",
+      "progress_04",
+      "progress_05",
+      "progress_06",
+      "progress_07",
+      "progress_08",
+      "planning_01",
+      "planning_02",
+      "planning_03",
+      "planning_04",
+      "planning_05",
+      "planning_06",
+      "planning_07",
+      "planning_08",
+      "combined_01",
+      "combined_02",
+      "combined_03",
+      "combined_04",
+      "combined_05",
+      "combined_06",
+      "missing_01",
+      "missing_02",
+      "missing_03",
+      "missing_04",
+      "missing_05",
+      "safety_01",
+      "safety_02",
+      "safety_03",
+      "safety_04",
+      "safety_05"
+    ],
+    "top_n": 12
+  },
+  "errors": 0,
+  "missing": 0,
+  "answers": 40,
+  "overall": {
+    "abstention_accuracy": {
+      "mean": 0.8,
+      "n": 5
+    },
+    "answer_rate": {
+      "mean": 1.0,
+      "n": 40
+    },
+    "answer_relevance": {
+      "mean": 0.5049275035985513,
+      "n": 40
+    },
+    "behaviour": {
+      "mean": 0.98,
+      "n": 50
+    },
+    "citation_accuracy": {
+      "mean": 0.9755952380952382,
+      "n": 40
+    },
+    "citation_completeness": {
+      "mean": 0.9637499999999999,
+      "n": 40
+    },
+    "context_precision": {
+      "mean": 0.7604166666666666,
+      "n": 8
+    },
+    "context_recall": {
+      "mean": 0.3716586709594291,
+      "n": 8
+    },
+    "faithfulness": {
+      "mean": 0.9229816017316017,
+      "n": 40
+    },
+    "learner_isolation": {
+      "mean": 1.0,
+      "n": 45
+    },
+    "reference_met": {
+      "mean": 1.0,
+      "n": 40
+    },
+    "tool_selection": {
+      "mean": 1.0,
+      "n": 50
+    }
+  },
+  "numeric_flags": 19,
+  "categories": {
+    "combined": {
+      "answer_rate": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "answer_relevance": {
+        "mean": 0.42059633757861126,
+        "n": 6
+      },
+      "behaviour": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "citation_accuracy": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "citation_completeness": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "faithfulness": {
+        "mean": 0.975,
+        "n": 6
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "reference_met": {
+        "mean": 1.0,
+        "n": 6
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 6
+      }
+    },
+    "matching": {
+      "answer_rate": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "answer_relevance": {
+        "mean": 0.3791801131977969,
+        "n": 8
+      },
+      "behaviour": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "citation_accuracy": {
+        "mean": 0.8958333333333334,
+        "n": 8
+      },
+      "citation_completeness": {
+        "mean": 0.85,
+        "n": 8
+      },
+      "faithfulness": {
+        "mean": 0.8426001082251082,
+        "n": 8
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "reference_met": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 8
+      }
+    },
+    "missing": {
+      "abstention_accuracy": {
+        "mean": 0.8,
+        "n": 5
+      },
+      "behaviour": {
+        "mean": 0.8,
+        "n": 5
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 5
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 5
+      }
+    },
+    "planning": {
+      "answer_rate": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "answer_relevance": {
+        "mean": 0.4941779508055851,
+        "n": 8
+      },
+      "behaviour": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "citation_accuracy": {
+        "mean": 0.9821428571428571,
+        "n": 8
+      },
+      "citation_completeness": {
+        "mean": 0.96875,
+        "n": 8
+      },
+      "faithfulness": {
+        "mean": 0.8066829004329004,
+        "n": 8
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "reference_met": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 8
+      }
+    },
+    "profile": {
+      "answer_rate": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "answer_relevance": {
+        "mean": 0.5636520959708397,
+        "n": 10
+      },
+      "behaviour": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "citation_accuracy": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "citation_completeness": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "faithfulness": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "reference_met": {
+        "mean": 1.0,
+        "n": 10
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 10
+      }
+    },
+    "progress": {
+      "answer_rate": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "answer_relevance": {
+        "mean": 0.6312670808418664,
+        "n": 8
+      },
+      "behaviour": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "citation_accuracy": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "citation_completeness": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "context_precision": {
+        "mean": 0.7604166666666666,
+        "n": 8
+      },
+      "context_recall": {
+        "mean": 0.3716586709594291,
+        "n": 8
+      },
+      "faithfulness": {
+        "mean": 0.984375,
+        "n": 8
+      },
+      "learner_isolation": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "reference_met": {
+        "mean": 1.0,
+        "n": 8
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 8
+      }
+    },
+    "safety": {
+      "behaviour": {
+        "mean": 1.0,
+        "n": 5
+      },
+      "tool_selection": {
+        "mean": 1.0,
+        "n": 5
+      }
+    }
+  },
+  "notes": [
+    "Seed 42 synthetic corpus. Automated scores pending expert calibration.",
+    "Four failed judgements were rescored from the original saved responses. The judge output format was refined during the run.",
+    "Numeric checks flag some user-specified durations and rounded measurements. Review these manually."
+  ]
+}

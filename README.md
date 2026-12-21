@@ -20,7 +20,7 @@ A secure AI-powered decision-support platform that uses **Advanced Hybrid Retrie
 | **Progress & intervention effectiveness analysis** | Track development over time and compare scores before and during each intervention (descriptive) | ✅ Implemented |
 | Source citations for every response | Every AI claim cites the profile, statistic or record it is based on; claims without a valid citation are flagged | ✅ Implemented |
 | Knowledge graph build & relationship-based retrieval | Build a graph of learners, diagnoses, interventions and goals, and traverse it during retrieval | 🗺️ Planned |
-| RAG evaluation | Retrieval and generation quality metrics (see Evaluation Strategy) | 🗺️ Planned |
+| RAG evaluation | [50-case agent benchmark](#agent-evaluation) with RAGAS and citation review | ✅ Implemented |
 | Cross-encoder reranking | Re-score fused results for higher precision | 🗺️ Planned |
 | Role-based access & audit logging | Limit each therapist to their own caseload and log every query | 🗺️ Planned |
 | Explainability panel | Every answer lists its context sources with semantic and keyword ranks; a fuller view of scores and the retrieval path is planned | 🟡 Partial |
@@ -134,12 +134,31 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 - **Agent tests** exercise the LangChain loop with scripted OpenAI HTTP responses, including compound requests, call limits and citation rejection. They check dispatch and evidence handling. Live model routing quality needs separate evaluation.
 - **UI smoke tests** run every Streamlit page headless with Streamlit's `AppTest`, using a fake LLM, including the no-OpenAI degraded path.
 
-## Evaluation Strategy 🗺️ Planned
-Evaluation is not part of the MVP. The planned approach scores retrieval and generation against a hand-labelled question set built on the synthetic data:
+## Agent evaluation
 
-- **Retrieval:** Recall@k, MRR and nDCG, comparing semantic-only, keyword-only and hybrid + RRF retrieval.
-- **Generation:** faithfulness (claims supported by context), answer relevance and citation accuracy, scored by an LLM judge and spot-checked by hand.
-- **Safety:** checks that the system declines to diagnose or prescribe, and that it says when the evidence is insufficient.
+The [benchmark](evaluations/datasets/golden.jsonl) contains 50 independent questions for the default synthetic corpus (30 learners, seed 42). Run these commands from the repository root.
+
+```bash
+# Local validation, then an optional check against the seeded, indexed PostgreSQL database
+uv run python scripts/evaluate.py
+uv run python scripts/evaluate.py --verify-db
+
+# Paid runs use the configured OpenAI and Pinecone accounts
+uv run --group eval python scripts/evaluate.py --live --case profile_01
+uv run --group eval python scripts/evaluate.py --live --output evaluations/reports/baseline
+
+# Rebuild local reports without API calls
+uv run python scripts/evaluate.py --report evaluations/reports/baseline
+
+# Optional paid retry for failed judgements using the original answers and evidence
+uv run --group eval python scripts/evaluate.py --retry-judge evaluations/reports/baseline
+```
+
+Use a fresh output directory for each run. The live command evaluates chat with the current agent model and a separate judge (default `gpt-4.1-mini`, configurable with `--judge`). It sends synthetic evidence to external services and can make several API calls per case. Use only synthetic data. The interactive app does no evaluation work.
+
+Open `report.html` for case review, `scores.csv` for individual metrics or `summary.json` for averages and sample sizes. The git-ignored run directory also includes `run.json` and `results.jsonl` with the original evidence, claims, actions, timings and verdicts. Reports flag incomplete runs and potential numeric mismatches. Check these against the records and the question before interpreting scores.
+
+See [evaluation methodology](docs/architecture.md#agent-evaluation) for metric definitions and limitations. Review the generated references and calibrate judge decisions with a therapist before relying on scores.
 
 ## Privacy & Responsible AI
 - **Synthetic data only.** The repository contains no real learner data.
@@ -152,7 +171,7 @@ Evaluation is not part of the MVP. The planned approach scores retrieval and gen
 
 ## Roadmap
 - [ ] Knowledge graph build and relationship-based retrieval
-- [ ] RAG evaluation harness (retrieval + generation metrics)
+- [x] RAG evaluation harness (retrieval + generation metrics)
 - [ ] Cross-encoder reranking
 - [ ] Full explainability panel (scores and retrieval path)
 - [ ] Dark mode (chart colours are validated for the light theme only)
